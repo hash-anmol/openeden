@@ -1,23 +1,43 @@
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { lists, listPosts } from "@/db/schema";
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import Link from "next/link";
+import { requireActiveContext } from "@/server/auth/helpers";
+import { getListDetail, listCreatorOptions } from "@/server/lists/service";
+import { ListDetailScreen } from "@/components/lists/ListDetailScreen";
+import { LIcon } from "@/components/lists/icons";
 
 export const dynamic = "force-dynamic";
 
-export default async function ListDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ListDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = await params;
-  const [list] = await db.select().from(lists).where(eq(lists.id, id)).limit(1);
-  const [count] = list
-    ? await db.select({ n: sql<number>`count(*)::int` }).from(listPosts).where(eq(listPosts.listId, id))
-    : [];
+  const ctx = await requireActiveContext();
+  const list = await getListDetail(ctx.workspace.id, id);
 
-  return (
-    <PlaceholderPage
-      title={list?.name ?? "List not found"}
-      description={list?.description ?? "This list does not exist in the seeded workspace."}
-      ticket="LUK-35"
-      stats={list ? [{ label: "Posts in list", value: String(count?.n ?? 0) }] : undefined}
-    />
-  );
+  if (!list) {
+    return (
+      <div>
+        <Link
+          href="/lists"
+          className="back-link"
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
+        >
+          <LIcon name="arrowLeft" size={15} /> All lists
+        </Link>
+        <div className="empty-state">
+          <h3>List not found</h3>
+          <p>This list does not exist in your workspace, or it was deleted.</p>
+          <div style={{ marginTop: 14 }}>
+            <Link href="/lists" className="btn" style={{ textDecoration: "none" }}>
+              Back to Lists
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const allCreators = list.kind === "creators" ? await listCreatorOptions() : [];
+  return <ListDetailScreen list={list} allCreators={allCreators} />;
 }
