@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { creatorPlatformAccounts, lists, posts } from "@/db/schema";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AppGroupLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireActiveContext();
+  if (!ctx.workspace.onboardingComplete) redirect("/onboarding");
   const [postCount] = await db.select({ n: sql<number>`count(*)::int` }).from(posts);
   const [creatorCount] = await db
     .select({ n: sql<number>`count(*)::int` })
