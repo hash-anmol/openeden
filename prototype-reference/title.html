@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LUK-32 — OpenEden Discover — pre-build explainer</title>
+<style>
+  @font-face {
+    font-family: "Geist";
+    src: url("fonts/geist-latin.woff2") format("woff2");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: block;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Geist", -apple-system, "Helvetica Neue", Arial, sans-serif; color: #f2f3f5; }
+  body {
+    background:
+      radial-gradient(1100px 620px at 82% 2%, rgba(73, 168, 122, .20), transparent 62%),
+      radial-gradient(1000px 580px at 8% 100%, rgba(96, 126, 180, .16), transparent 62%),
+      radial-gradient(800px 500px at 95% 96%, rgba(225, 150, 96, .10), transparent 62%),
+      #0b0c0f;
+    display: flex; flex-direction: column; padding: 54px 68px 46px; position: relative;
+  }
+  body::before {
+    content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.022) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.022) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(circle at 50% 45%, black, transparent 78%);
+    pointer-events: none;
+  }
+  .topbar { display: flex; align-items: center; gap: 14px; position: relative; z-index: 2; }
+  .mark {
+    width: 46px; height: 46px; border-radius: 13px; background: linear-gradient(145deg, #1e3f2f, #13251c);
+    border: 1px solid rgba(126, 217, 166, .32); display: flex; align-items: center; justify-content: center; color: #9be7be;
+  }
+  .brand { font-size: 27px; font-weight: 720; letter-spacing: -.03em; }
+  .brand-sub { font-size: 13px; font-weight: 650; color: #8fd2ad; background: rgba(103,217,157,.1); border: 1px solid rgba(103,217,157,.2); padding: 3px 10px; border-radius: 99px; }
+  .top-pill { margin-left: auto; font-size: 15px; font-weight: 600; color: #cbd0d7; background: rgba(255,255,255,.045); border: 1px solid #2a2e35; padding: 9px 16px; border-radius: 99px; }
+  .main { flex: 1; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 2; padding-bottom: 18px; }
+  .eyebrow { font-size: 16px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: #7fd8a8; display: flex; align-items: center; gap: 10px; }
+  .eyebrow::before { content: ""; width: 28px; height: 2px; background: #63c994; border-radius: 2px; }
+  h1 { margin: 22px 0 0; font-size: 96px; line-height: 1.02; letter-spacing: -.048em; font-weight: 730; max-width: 1450px; }
+  h1 span { color: #7fe0ac; }
+  .sub { margin: 28px 0 0; font-size: 27px; line-height: 1.4; color: #aab0ba; max-width: 1280px; letter-spacing: -.015em; }
+  .chips { display: flex; align-items: center; gap: 12px; margin-top: 40px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 9px; height: 48px; padding: 0 18px; border-radius: 13px; background: #15171b; border: 1px solid #2a2e35; font-size: 17px; font-weight: 620; color: #d9dce2; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .chip.breakout { border-color: #3b7c5c; background: #173024; color: #c3f1d9; }
+  .chip.hidden { border-color: #42618a; background: #1a2738; color: #d4e6fc; }
+  .chip.viral { border-color: #995434; background: #35211a; color: #ffd6c2; }
+  .chip.greats { border-color: #8f7536; background: #2d2615; color: #f7e3b4; }
+  .badge-demo { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px; border-radius: 13px; background: rgba(241,149,99,.14); border: 1px solid rgba(241,149,99,.3); color: #ffc09c; font-size: 17px; font-weight: 700; }
+  .badge-demo.pct { background: rgba(239,143,176,.13); border-color: rgba(239,143,176,.3); color: #f7b1cb; }
+  .stats { display: flex; gap: 14px; margin-top: 42px; }
+  .stat { background: rgba(255,255,255,.03); border: 1px solid #23272e; border-radius: 16px; padding: 16px 20px; min-width: 220px; }
+  .stat b { display: block; font-size: 30px; letter-spacing: -.03em; font-weight: 720; }
+  .stat span { font-size: 14px; color: #8c929d; }
+  .footer { display: flex; justify-content: space-between; align-items: center; font-size: 15.5px; color: #7c828d; position: relative; z-index: 2; }
+  .footer b { color: #c3c8d0; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="mark">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.5 3.5C12 3.5 5.5 7.5 5.5 14.5c0 1.4.3 2.7.9 3.8C7.6 14.9 10.5 11 15 8.8c-3.4 2.9-5.6 6.5-6.4 11 1 .4 2.1.7 3.3.7 6.5 0 8.6-8 8.6-17z"/></svg>
+    </span>
+    <span class="brand">OpenEden</span>
+    <span class="brand-sub">open source · self-hosted</span>
+    <span class="top-pill">Pre-build explainer · LUK-32 · v2</span>
+  </div>
+  <div class="main">
+    <div class="eyebrow">LUK-32 · OpenEden · product + architecture</div>
+    <h1>Discover creators.<br><span>Spot the outliers.</span></h1>
+    <p class="sub">An Eden-style workspace rebuilt as a real open-source product: guided onboarding, your own Apify key, four platform integrations and a scraping console.</p>
+    <div class="chips">
+      <span class="chip breakout"><span class="dot" style="background:#72dba4"></span>Breakouts</span>
+      <span class="chip hidden"><span class="dot" style="background:#8bb6ee"></span>Hidden gems</span>
+      <span class="chip viral"><span class="dot" style="background:#f19563"></span>Viral now</span>
+      <span class="chip greats"><span class="dot" style="background:#e8c26d"></span>All-time greats</span>
+      <span class="badge-demo">3,657× outlier</span>
+      <span class="badge-demo pct">Top 1%</span>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>2,031</b><span>real X posts in the snapshot</span></div>
+      <div class="stat"><b>19</b><span>creators · 4 platform actors</span></div>
+      <div class="stat"><b>BYO key</b><span>Apify token, encrypted at rest</span></div>
+      <div class="stat"><b>1 compose</b><span>web · worker · Postgres</span></div>
+    </div>
+  </div>
+  <div class="footer">
+    <span><b>UI-only prototype</b> · real 18 Dec snapshot · keys, runs and workers simulated</span>
+    <span>OpenEden · proposed stack &amp; architecture</span>
+  </div>
+</body>
+</html>
