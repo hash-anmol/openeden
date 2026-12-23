@@ -1,0 +1,33 @@
+import { eq, sql } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { creatorPlatformAccounts, lists, posts } from "@/db/schema";
+import { requireActiveContext } from "@/server/auth/helpers";
+import { AppShell } from "@/components/AppShell";
+
+export const dynamic = "force-dynamic";
+
+export default async function AppGroupLayout({ children }: { children: React.ReactNode }) {
+  const ctx = await requireActiveContext();
+  const [postCount] = await db.select({ n: sql<number>`count(*)::int` }).from(posts);
+  const [creatorCount] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(creatorPlatformAccounts)
+    .where(eq(creatorPlatformAccounts.enabled, true));
+  const [listCount] = await db.select({ n: sql<number>`count(*)::int` }).from(lists);
+
+  return (
+    <AppShell
+      userName={ctx.user.name}
+      userEmail={ctx.user.email}
+      workspaceName={ctx.workspace.name}
+      demoMode={ctx.workspace.settings.demoMode}
+      counts={{
+        posts: postCount?.n ?? 0,
+        creators: creatorCount?.n ?? 0,
+        lists: listCount?.n ?? 0,
+      }}
+    >
+      {children}
+    </AppShell>
+  );
+}

@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-openeden}
+      POSTGRES_USER: ${POSTGRES_USER:-openeden}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      - openeden-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openeden} -d ${POSTGRES_DB:-openeden}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &app-env
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-openeden}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-openeden}
+      OPENEDEN_MASTER_KEY: ${OPENEDEN_MASTER_KEY:?set OPENEDEN_MASTER_KEY in .env}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      SETUP_TOKEN: ${SETUP_TOKEN:?set SETUP_TOKEN in .env}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      OPENEDEN_INSTANCE_ID: ${OPENEDEN_INSTANCE_ID}
+      LIBRARY_BASE_URL: ${LIBRARY_BASE_URL:-}
+      OPENEDEN_DEMO_MODE: ${OPENEDEN_DEMO_MODE:-0}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@openeden.local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-openeden-demo}
+      SEED_DEMO: ${SEED_DEMO:-0}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["node", "worker.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    environment: *app-env
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  openeden-pgdata:
+  caddy-data:
+  caddy-config:

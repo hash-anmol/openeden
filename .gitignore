@@ -1,0 +1,12 @@
+node_modules
+.next
+worker.js
+worker.js.map
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+coverage
