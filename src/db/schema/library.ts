@@ -1,5 +1,6 @@
 import {
   bigint,
+  primaryKey,
   bigserial,
   index,
   integer,
@@ -82,4 +83,30 @@ export const changeLog = pgTable(
     changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("change_log_seq_idx").on(t.seq)],
+);
+
+export const libraryContributorMarks = pgTable(
+  "library_contributor_marks",
+  {
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    instanceId: text("instance_id").notNull(),
+    firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.entityType, t.entityId, t.instanceId] }),
+    index("library_contributor_marks_entity_idx").on(t.entityType, t.entityId),
+  ],
+);
+
+export const ingestIdempotency = pgTable(
+  "ingest_idempotency",
+  {
+    idempotencyKey: text("idempotency_key").primaryKey(),
+    instanceId: text("instance_id").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    response: jsonb("response").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ingest_idempotency_instance_idx").on(t.instanceId, t.createdAt)],
 );

@@ -9,7 +9,7 @@ import {
   type OutlierRules,
 } from "@/lib/scoring";
 
-interface PostRow {
+export interface FeedPostRow {
   id: string;
   accountId: string | null;
   platform: string;
@@ -17,9 +17,107 @@ interface PostRow {
   views: number | null;
   likes: number | null;
   replies: number | null;
+  comments?: number | null;
   postedAt: Date;
   media: unknown;
   origin: string;
+  scoreMetric?: string | null;
+}
+
+export interface BaselineRecord {
+  id: string;
+  median: number;
+  eligible: boolean;
+}
+
+export interface ComputedScore {
+  postId: string;
+  metric: string;
+  baselineId: string | null;
+  multiple: number | null;
+  percentile: number | null;
+  eligible: boolean;
+}
+
+export interface ScoreComputation {
+  rules: OutlierRules;
+  baselines: Map<string, BaselineRecord>;
+  scores: ComputedScore[];
+  accountMedians: Map<string, { medianViews: number | null; maxViews: number | null; medianLikes: number | null }>;
+}
+
+/** Pure computation layer shared by DB recompute and unit tests. */
+export function computeScoresForPosts(allPosts: FeedPostRow[], rules: OutlierRules, asOf: Date): ScoreComputation {
+  const cohortValues = new Map<string, number[]>();
+  for (const p of allPosts) {
+    const { metric, value } = primaryMetric(p);
+    if (value === null) continue;
+    const key = `${p.platform}:${metric}`;
+    const arr = cohortValues.get(key) ?? [];
+    arr.push(value);
+    cohortValues.set(key, arr);
+  }
+  for (const arr of cohortValues.values()) arr.sort((a, b) => a - b);
+
+  const baselineGroups = new Map<string, FeedPostRow[]>();
+  for (const p of allPosts) {
+    if (!p.accountId) continue;
+    const key = `${p.accountId}:${p.kind}`;
+    const arr = baselineGroups.get(key) ?? [];
+    arr.push(p);
+    baselineGroups.set(key, arr);
+  }
+
+  const baselines = new Map<string, BaselineRecord>();
+  for (const [key, rows] of baselineGroups) {
+    const [accountId, kind] = key.split(":");
+    const { metric } = primaryMetric(rows[0]);
+    const stats = computeBaseline(rows, rules, asOf);
+    const baselineId = `bl:${accountId}:${kind}:${metric}`;
+    baselines.set(key, { id: baselineId, median: stats.median, eligible: stats.eligible });
+    // stats are returned by caller via recompute (we keep only baseline info here)
+    void stats;
+  }
+
+  const accountStats = new Map<string, { views: number[]; likes: number[] }>();
+  for (const p of allPosts) {
+    if (!p.accountId) continue;
+    const s = accountStats.get(p.accountId) ?? { views: [], likes: [] };
+    if (p.views !== null) s.views.push(p.views);
+    if (p.likes !== null) s.likes.push(p.likes);
+    accountStats.set(p.accountId, s);
+  }
+  const accountMedians = new Map<string, { medianViews: number | null; maxViews: number | null; medianLikes: number | null }>();
+  for (const [accountId, s] of accountStats) {
+    const sortedViews = [...s.views].sort((a, b) => a - b);
+    const sortedLikes = [...s.likes].sort((a, b) => a - b);
+    accountMedians.set(accountId, {
+      medianViews: sortedViews.length ? Math.round(medianOf(sortedViews)) : null,
+      maxViews: sortedViews.length ? sortedViews[sortedViews.length - 1] : null,
+      medianLikes: sortedLikes.length ? Math.round(medianOf(sortedLikes)) : null,
+    });
+  }
+
+  const scores: ComputedScore[] = [];
+  for (const p of allPosts) {
+    const { metric, value } = primaryMetric(p);
+    const baseline = p.accountId ? baselines.get(`${p.accountId}:${p.kind}`) : undefined;
+    const multiple =
+      value !== null && baseline?.eligible && baseline.median > 0
+        ? value / baseline.median
+        : null;
+    const cohort = cohortValues.get(`${p.platform}:${metric}`) ?? [];
+    const percentile = value !== null && cohort.length > 1 ? percentRank(cohort, value) : null;
+    scores.push({
+      postId: p.id,
+      metric,
+      baselineId: baseline?.id ?? null,
+      multiple,
+      percentile,
+      eligible: multiple !== null,
+    });
+  }
+  return { rules, baselines, scores, accountMedians };
 }
 
 export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { asOf?: Date }) {
@@ -34,7 +132,7 @@ export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { as
     if (settings?.outlierRules) rules = { ...DEFAULT_RULES, ...settings.outlierRules };
   }
 
-  const allPosts: PostRow[] = await db
+  const allPosts: FeedPostRow[] = await db
     .select({
       id: posts.id,
       accountId: posts.accountId,
@@ -49,18 +147,8 @@ export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { as
     })
     .from(posts);
 
-  const cohortValues = new Map<string, number[]>();
-  for (const p of allPosts) {
-    const { metric, value } = primaryMetric(p);
-    if (value === null) continue;
-    const key = `${p.platform}:${metric}`;
-    const arr = cohortValues.get(key) ?? [];
-    arr.push(value);
-    cohortValues.set(key, arr);
-  }
-  for (const arr of cohortValues.values()) arr.sort((a, b) => a - b);
-
-  const baselineGroups = new Map<string, PostRow[]>();
+  // Baselines first (needs full per-post stats for p90 etc.)
+  const baselineGroups = new Map<string, FeedPostRow[]>();
   for (const p of allPosts) {
     if (!p.accountId) continue;
     const key = `${p.accountId}:${p.kind}`;
@@ -68,103 +156,96 @@ export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { as
     arr.push(p);
     baselineGroups.set(key, arr);
   }
-
-  const baselinesByKey = new Map<string, { id: string; median: number; eligible: boolean }>();
+  const baselineRows: (typeof creatorBaselines.$inferInsert)[] = [];
   for (const [key, rows] of baselineGroups) {
     const [accountId, kind] = key.split(":");
     const { metric } = primaryMetric(rows[0]);
     const stats = computeBaseline(rows, rules, asOf);
-    const baselineId = `bl:${accountId}:${kind}:${metric}`;
+    baselineRows.push({
+      id: `bl:${accountId}:${kind}:${metric}`,
+      accountId,
+      kind,
+      metric,
+      sampleSize: stats.sampleSize,
+      nonNullSamples: stats.nonNullSamples,
+      median: stats.median,
+      p90: stats.p90,
+      p95: stats.p95,
+      p99: stats.p99,
+      windowDays: 30,
+      methodVersion: "v1",
+      computedAt: asOf,
+    });
+  }
+  const now = new Date();
+  for (let i = 0; i < baselineRows.length; i += 200) {
+    const chunk = baselineRows.slice(i, i + 200);
     await db
       .insert(creatorBaselines)
-      .values({
-        id: baselineId,
-        accountId,
-        kind,
-        metric,
-        sampleSize: stats.sampleSize,
-        nonNullSamples: stats.nonNullSamples,
-        median: stats.median,
-        p90: stats.p90,
-        p95: stats.p95,
-        p99: stats.p99,
-        windowDays: 30,
-        methodVersion: "v1",
-        computedAt: new Date(),
-      })
+      .values(chunk)
       .onConflictDoUpdate({
         target: [creatorBaselines.accountId, creatorBaselines.kind, creatorBaselines.metric],
         set: {
-          sampleSize: stats.sampleSize,
-          nonNullSamples: stats.nonNullSamples,
-          median: stats.median,
-          p90: stats.p90,
-          p95: stats.p95,
-          p99: stats.p99,
-          computedAt: new Date(),
+          sampleSize: sqlExcluded("sample_size"),
+          nonNullSamples: sqlExcludedInt("non_null_samples"),
+          median: sqlExcludedDouble("median"),
+          p90: sqlExcludedDouble("p90"),
+          p95: sqlExcludedDouble("p95"),
+          p99: sqlExcludedDouble("p99"),
+          computedAt: now,
         },
       });
-    baselinesByKey.set(key, { id: baselineId, median: stats.median, eligible: stats.eligible });
   }
 
-  const accountStats = new Map<string, { views: number[]; likes: number[] }>();
-  for (const p of allPosts) {
-    if (!p.accountId) continue;
-    const s = accountStats.get(p.accountId) ?? { views: [], likes: [] };
-    if (p.views !== null) s.views.push(p.views);
-    if (p.likes !== null) s.likes.push(p.likes);
-    accountStats.set(p.accountId, s);
-  }
-  for (const [accountId, s] of accountStats) {
-    const sortedViews = [...s.views].sort((a, b) => a - b);
-    const sortedLikes = [...s.likes].sort((a, b) => a - b);
-    await db
-      .update(creatorPlatformAccounts)
-      .set({
-        medianViews: sortedViews.length ? Math.round(medianOf(sortedViews)) : null,
-        maxViews: sortedViews.length ? sortedViews[sortedViews.length - 1] : null,
-        medianLikes: sortedLikes.length ? Math.round(medianOf(sortedLikes)) : null,
-        updatedAt: new Date(),
-      })
-      .where(eq(creatorPlatformAccounts.id, accountId));
+  const computed = computeScoresForPosts(allPosts, rules, asOf);
+
+  const accountUpdates = [...computed.accountMedians.entries()];
+  for (let i = 0; i < accountUpdates.length; i += 100) {
+    await Promise.all(
+      accountUpdates.slice(i, i + 100).map(([accountId, s]) =>
+        db
+          .update(creatorPlatformAccounts)
+          .set({
+            medianViews: s.medianViews,
+            maxViews: s.maxViews,
+            medianLikes: s.medianLikes,
+            updatedAt: now,
+          })
+          .where(eq(creatorPlatformAccounts.id, accountId)),
+      ),
+    );
   }
 
-  for (const p of allPosts) {
-    const { metric, value } = primaryMetric(p);
-    const baseline = p.accountId ? baselinesByKey.get(`${p.accountId}:${p.kind}`) : undefined;
-    const multiple =
-      value !== null && baseline?.eligible && baseline.median > 0
-        ? value / baseline.median
-        : null;
-    const cohort = cohortValues.get(`${p.platform}:${metric}`) ?? [];
-    const percentile = value !== null && cohort.length > 1 ? percentRank(cohort, value) : null;
+  const scoreRows: (typeof postScores.$inferInsert)[] = computed.scores.map((s) => ({
+    id: `score:${s.postId}:${s.metric}`,
+    postId: s.postId,
+    metric: s.metric,
+    baselineId: s.baselineId,
+    multiple: s.multiple === null ? null : s.multiple.toFixed(4),
+    percentile: s.percentile === null ? null : s.percentile.toFixed(6),
+    eligible: s.eligible,
+    computedAt: now,
+  }));
+  for (let i = 0; i < scoreRows.length; i += 250) {
+    const chunk = scoreRows.slice(i, i + 250);
     await db
       .insert(postScores)
-      .values({
-        id: `score:${p.id}:${metric}`,
-        postId: p.id,
-        metric,
-        baselineId: baseline?.id ?? null,
-        multiple: multiple === null ? null : multiple.toFixed(4),
-        percentile: percentile === null ? null : percentile.toFixed(6),
-        eligible: multiple !== null,
-        computedAt: new Date(),
-      })
+      .values(chunk)
       .onConflictDoUpdate({
         target: [postScores.postId, postScores.metric],
         set: {
-          baselineId: baseline?.id ?? null,
-          multiple: multiple === null ? null : multiple.toFixed(4),
-          percentile: percentile === null ? null : percentile.toFixed(6),
-          eligible: multiple !== null,
-          computedAt: new Date(),
+          baselineId: sqlExcludedText("baseline_id"),
+          multiple: sqlExcludedNumeric("multiple"),
+          percentile: sqlExcludedNumeric("percentile"),
+          eligible: sqlExcludedBool("eligible"),
+          computedAt: now,
         },
       });
   }
 
   return {
     posts: allPosts.length,
-    baselines: baselinesByKey.size,
+    baselines: baselineRows.length,
     asOf: asOf.toISOString(),
   };
 }
@@ -172,4 +253,24 @@ export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { as
 function medianOf(sorted: number[]): number {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+import { sql } from "drizzle-orm";
+function sqlExcluded(col: string) {
+  return sql.raw(`excluded.${col}`);
+}
+function sqlExcludedInt(col: string) {
+  return sql.raw(`excluded.${col}`);
+}
+function sqlExcludedDouble(col: string) {
+  return sql.raw(`excluded.${col}`);
+}
+function sqlExcludedText(col: string) {
+  return sql.raw(`excluded.${col}`);
+}
+function sqlExcludedNumeric(col: string) {
+  return sql.raw(`excluded.${col}`);
+}
+function sqlExcludedBool(col: string) {
+  return sql.raw(`excluded.${col}`);
 }

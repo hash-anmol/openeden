@@ -24,7 +24,7 @@ export const providerConnections = pgTable(
     status: text("status").notNull().default("connected"),
     testedAt: timestamp("tested_at", { withTimezone: true }),
     budgetCapUsd: numeric("budget_cap_usd", { precision: 10, scale: 4 }).notNull().default("5"),
-    actorConfig: jsonb("actor_config").$type<Record<string, string>>().notNull().default({}),
+    actorConfig: jsonb("actor_config").$type<Record<string, { actor?: string; enabled?: boolean }>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

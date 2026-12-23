@@ -172,7 +172,7 @@ export const workspaceSettings = pgTable("workspace_settings", {
   contributorOptIn: boolean("contributor_opt_in").notNull().default(false),
   outlierRules: jsonb("outlier_rules").$type<typeof DEFAULT_OUTLIER_RULES>().notNull().default(DEFAULT_OUTLIER_RULES),
   creatorTypes: jsonb("creator_types").$type<string[]>().notNull().default(DEFAULT_CREATOR_TYPES),
-  actorChoices: jsonb("actor_choices").$type<Record<string, string>>().notNull().default({}),
+  actorChoices: jsonb("actor_choices").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+try {
+  if (typeof process.loadEnvFile === "function") process.loadEnvFile(".env");
+} catch {
+  // .env is optional (Docker/production injects env vars directly)
+}
+
 const envSchema = z.object({
   DATABASE_URL: z.string().default("postgres://openeden:openeden@localhost:5432/openeden"),
   OPENEDEN_MASTER_KEY: z.string().default("local-dev-only-master-key-change-me"),

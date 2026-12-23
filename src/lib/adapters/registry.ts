@@ -4,6 +4,7 @@ export interface PlatformInfo {
   key: Platform;
   name: string;
   short: string;
+  icon: string;
   actor: string;
   fallback: string;
   price: string;
@@ -19,6 +20,7 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     key: "x",
     name: "X (Twitter)",
     short: "X",
+    icon: "x",
     actor: "altimis/scweet",
     fallback: "xquik/x-tweet-scraper",
     price: "$0.30",
@@ -30,6 +32,7 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     key: "linkedin",
     name: "LinkedIn",
     short: "LinkedIn",
+    icon: "linkedin",
     actor: "harvestapi/linkedin-profile-posts",
     fallback: "supreme_coder/linkedin-post",
     price: "$2.00",
@@ -41,6 +44,7 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     key: "instagram",
     name: "Instagram",
     short: "Instagram",
+    icon: "instagram",
     actor: "sones/instagram-posts-scraper-lowcost",
     fallback: "apify/instagram-post-scraper",
     price: "$0.30",
@@ -52,6 +56,7 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     key: "youtube",
     name: "YouTube",
     short: "YouTube",
+    icon: "youtube",
     actor: "streamers/youtube-channel-scraper",
     fallback: "apidojo/youtube-scraper",
     price: "$1.00",
@@ -61,65 +66,15 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
   },
 };
 
-export interface NormalizedCreator {
-  handle: string;
+export interface LibraryCreatorSample {
+  id: string;
+  platform: Platform;
   name: string;
-  bio?: string;
-  avatarUrl?: string | null;
-  followers?: number | null;
-  profileUrl?: string | null;
-}
-
-export interface NormalizedAccount {
-  platform: Platform;
   handle: string;
-  platformUserId?: string | null;
-  followers?: number | null;
-  postsCount?: number | null;
-  raw?: Record<string, unknown>;
-}
-
-export interface NormalizedPost {
-  platform: Platform;
-  platformPostId: string;
-  url?: string | null;
-  kind: "post" | "repost" | "reply" | "quote" | "reel";
-  text: string;
-  media?: unknown;
-  postedAt: string;
-  views?: number | null;
-  likes?: number | null;
-  replies?: number | null;
-  reposts?: number | null;
-  quotes?: number | null;
-  bookmarks?: number | null;
-  shares?: number | null;
-  saves?: number | null;
-  raw?: Record<string, unknown>;
-}
-
-export interface NormalizedDatasetItem {
-  creator: NormalizedCreator;
-  account: NormalizedAccount;
-  post: NormalizedPost;
-  warnings: string[];
-}
-
-export interface AdapterContext {
-  platform: Platform;
-  actor: string;
-  workspaceId: string;
-  asOf?: Date;
-}
-
-export interface PlatformAdapter {
-  readonly platform: Platform;
-  readonly metadata: PlatformInfo;
-  buildInput(targets: string[], maxItems: number, since?: Date): Record<string, unknown>;
-  normalizeDatasetItem(
-    raw: Record<string, unknown>,
-    context: AdapterContext,
-  ): NormalizedDatasetItem | null;
+  followers: number;
+  posts: number;
+  contributors: number;
+  updated: string;
 }
 
 export const DEFAULT_LIBRARY_CREATORS = [
@@ -131,7 +86,24 @@ export const DEFAULT_LIBRARY_CREATORS = [
   { id: "lib-6", platform: "instagram", name: "Marco Silva", handle: "marco.builds", followers: 7350, posts: 203, contributors: 3, updated: "2d ago" },
 ] as const;
 
-export function getPlatformActor(platform: string, overrides?: Record<string, string>): string {
+export function getPlatformActor(
+  platform: string,
+  overrides?: Record<string, { actor?: string; enabled?: boolean } | string> | null,
+): string {
   const key = platform as Platform;
-  return overrides?.[platform] ?? PLATFORMS[key]?.actor ?? "altimis/scweet";
+  const override = overrides?.[platform];
+  if (typeof override === "string") return override;
+  if (override && typeof override === "object" && override.actor) return override.actor;
+  return PLATFORMS[key]?.actor ?? "altimis/scweet";
 }
+
+export function isPlatformEnabled(
+  platform: string,
+  overrides?: Record<string, { actor?: string; enabled?: boolean } | string> | null,
+): boolean {
+  const override = overrides?.[platform];
+  if (override && typeof override === "object" && override.enabled === false) return false;
+  return true;
+}
+
+export * from "./types";
