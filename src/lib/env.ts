@@ -12,6 +12,7 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: z.string().default("local-dev-only-better-auth-secret-change-me"),
   SETUP_TOKEN: z.string().default("local-dev-setup-token"),
   APP_URL: z.string().default("http://localhost:3000"),
+  AUTH_TRUSTED_ORIGINS: z.string().optional().default(""),
   OPENEDEN_INSTANCE_ID: z.string().default("oe-local-demo"),
   LIBRARY_BASE_URL: z.string().optional().default(""),
   OPENEDEN_DEMO_MODE: z.string().optional().default("1"),

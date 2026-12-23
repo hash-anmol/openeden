@@ -32,7 +32,12 @@ export const auth = betterAuth({
     updateAge: 60 * 60 * 24,
     cookieCache: { enabled: false },
   },
-  trustedOrigins: [env.APP_URL, "http://localhost:3000", "http://localhost:3200"],
+  trustedOrigins: [
+    env.APP_URL,
+    "http://localhost:3000",
+    "http://localhost:3200",
+    ...env.AUTH_TRUSTED_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean),
+  ],
   advanced: {
     defaultCookieAttributes: {
       sameSite: "lax",

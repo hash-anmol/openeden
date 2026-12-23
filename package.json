@@ -15,7 +15,7 @@
   },
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
-    "build": "next build && node scripts/build-worker.mjs",
+    "build": "next build && node scripts/build-worker.mjs && cp -r public .next/standalone/ && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/",
     "start": "node .next/standalone/server.js",
     "worker": "node worker.js",
     "worker:dev": "tsx src/worker/index.ts",
