@@ -1,0 +1,277 @@
+"use client";
+
+import Link from "next/link";
+import { useState, type FormEvent } from "react";
+import { BrandIcon, CreatorIcon } from "./icons";
+import { PLATFORMS, PLATFORM_ORDER, type Platform } from "@/lib/adapters/registry";
+import { normalizeCreatorHandle } from "@/lib/creators/handle";
+
+function looksLikeProfileUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return true;
+  return /^(www\.|mobile\.|m\.)?(x|twitter|linkedin|instagram|youtube)\.com(\/|$)/i.test(trimmed);
+}
+
+export function AddCreatorModal({
+  creatorTypes,
+  defaults,
+  onClose,
+  onCreated,
+}: {
+  creatorTypes: string[];
+  defaults: { includeReplies: boolean; includeReposts: boolean };
+  onClose: () => void;
+  onCreated: (handle: string) => void;
+}) {
+  const types = creatorTypes.length
+    ? creatorTypes
+    : ["GTM Engineer", "Founder", "Content & Creative", "AI & Automation"];
+  const [platform, setPlatform] = useState<Platform>("x");
+  const [input, setInput] = useState("");
+  const [name, setName] = useState("");
+  const [type, setType] = useState(types[0]);
+  const [track, setTrack] = useState(true);
+  const [includeReplies, setIncludeReplies] = useState(defaults.includeReplies);
+  const [includeReposts, setIncludeReposts] = useState(defaults.includeReposts);
+  const [error, setError] = useState<string | null>(null);
+  const [duplicateHandle, setDuplicateHandle] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const meta = PLATFORMS[platform];
+
+  async function submit(e?: FormEvent) {
+    e?.preventDefault();
+    if (saving) return;
+    const parsed = normalizeCreatorHandle(platform, input);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      setDuplicateHandle(null);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setDuplicateHandle(null);
+    try {
+      const trimmed = input.trim();
+      const target = looksLikeProfileUrl(trimmed)
+        ? { profileUrl: trimmed }
+        : { handle: trimmed };
+      const res = await fetch("/api/creators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform,
+          ...target,
+          name: name.trim() || undefined,
+          type,
+          track,
+          includeReplies,
+          includeReposts,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        existingHandle?: string;
+        creator?: { handle?: string };
+      };
+      if (!res.ok) {
+        setError(data.error ?? "Could not add creator. Try again.");
+        setDuplicateHandle(typeof data.existingHandle === "string" ? data.existingHandle : null);
+        setSaving(false);
+        return;
+      }
+      onCreated(data.creator?.handle ?? parsed.handle);
+    } catch {
+      setError("Could not reach the server. Try again.");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="overlay" id="modal-overlay" onClick={onClose}>
+      <div
+        className="modal medium"
+        id="add-creator-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add creator"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <form onSubmit={submit} noValidate>
+          <div className="modal-head">
+            <div>
+              <h2 className="modal-title">Add creator</h2>
+              <div className="modal-sub">
+                Track a creator on {meta.name}. Their posts join the next scrape.
+              </div>
+            </div>
+            <button type="button" className="close-x" aria-label="Close" onClick={onClose}>
+              <CreatorIcon name="x" size={17} />
+            </button>
+          </div>
+          <div className="modal-body">
+            <div className="field-block">
+              <label htmlFor="add-handle">{meta.name} handle or profile URL</label>
+              <input
+                className="text-input"
+                id="add-handle"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setError(null);
+                  setDuplicateHandle(null);
+                }}
+                placeholder={meta.handleHint}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+              />
+              <div className="help-line">
+                Paste a profile URL or type the handle. {meta.actor} · {meta.price} / {meta.unit}.
+              </div>
+            </div>
+
+            <div className="field-block">
+              <label>Platform</label>
+              <div className="choice-row" id="add-platform-row">
+                {PLATFORM_ORDER.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`choice-btn ${platform === key ? "active" : ""}`}
+                    id={`add-platform-${key}`}
+                    aria-pressed={platform === key}
+                    onClick={() => {
+                      setPlatform(key);
+                      setError(null);
+                      setDuplicateHandle(null);
+                    }}
+                  >
+                    <BrandIcon platform={key} size={13} /> {PLATFORMS[key].name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-block">
+              <label htmlFor="add-name">Display name (optional)</label>
+              <input
+                className="text-input"
+                id="add-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Defaults to the handle"
+                autoComplete="off"
+                maxLength={120}
+              />
+            </div>
+
+            <div className="field-block">
+              <label>Creator type</label>
+              <div className="choice-row" id="add-type-row">
+                {types.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`choice-btn ${type === t ? "active" : ""}`}
+                    aria-pressed={type === t}
+                    onClick={() => setType(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-block" style={{ marginBottom: 4 }}>
+              <label>What to collect</label>
+              <div className="inline-toggle-row">
+                <span style={{ fontSize: 14, color: "#d9dce2" }}>
+                  Include replies
+                  <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
+                    Hidden from Discover by default
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle sm ${includeReplies ? "on" : ""}`}
+                  aria-pressed={includeReplies}
+                  aria-label="Include replies"
+                  onClick={() => setIncludeReplies((v) => !v)}
+                >
+                  <span className="knob" />
+                </button>
+              </div>
+              <div className="inline-toggle-row">
+                <span style={{ fontSize: 14, color: "#d9dce2" }}>
+                  Include reposts
+                  <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
+                    Off keeps the feed to original posts
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle sm ${includeReposts ? "on" : ""}`}
+                  aria-pressed={includeReposts}
+                  aria-label="Include reposts"
+                  onClick={() => setIncludeReposts((v) => !v)}
+                >
+                  <span className="knob" />
+                </button>
+              </div>
+              <div className="inline-toggle-row">
+                <span style={{ fontSize: 14, color: "#d9dce2" }}>
+                  Track daily
+                  <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
+                    Off adds the creator paused until you enable tracking
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle sm ${track ? "on" : ""}`}
+                  aria-pressed={track}
+                  aria-label="Track daily"
+                  onClick={() => setTrack((v) => !v)}
+                >
+                  <span className="knob" />
+                </button>
+              </div>
+            </div>
+
+            {error ? (
+              <div className="validation" role="alert" id="add-creator-error">
+                <CreatorIcon name="alert" size={14} />
+                <span>
+                  {error}
+                  {duplicateHandle ? (
+                    <>
+                      {" "}
+                      <Link
+                        href={`/creators/${encodeURIComponent(duplicateHandle)}`}
+                        onClick={onClose}
+                        style={{ color: "#9fc6f7", textDecoration: "underline" }}
+                      >
+                        Open profile
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+              </div>
+            ) : null}
+          </div>
+          <div className="modal-foot">
+            <div className="mf-right">
+              <button type="button" className="btn" onClick={onClose} disabled={saving}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" id="add-creator-submit" disabled={saving}>
+                <CreatorIcon name={saving ? "refresh" : "plus"} size={16} />
+                {saving ? "Adding…" : "Add creator"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
