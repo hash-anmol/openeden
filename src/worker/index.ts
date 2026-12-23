@@ -7,7 +7,7 @@ async function main() {
     await boss.createQueue(reg.name);
     await boss.work(reg.name, reg.options, reg.handler);
   }
-  await boss.schedule(QUEUE.SCHEDULER, "0 6 * * *", {}, { id: "openeden-daily-scheduler" });
+  await boss.schedule(QUEUE.SCHEDULER, "*/15 * * * *", {}, { id: "openeden-daily-scheduler" });
   await boss.schedule(QUEUE.RAW_RETENTION, "0 3 * * 0", { days: 30 }, { id: "openeden-weekly-retention" });
   console.log(`[worker] registered ${JOB_HANDLERS.length} handlers`);
 

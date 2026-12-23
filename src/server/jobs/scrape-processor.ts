@@ -1,4 +1,35 @@
 import type { Job } from "pg-boss";
+import { pool } from "@/lib/db";
+import { env, isDemoMode } from "@/lib/env";
+import { decryptSecret } from "@/lib/crypto";
+import { getAdapter } from "@/lib/adapters";
+import {
+  MockApifyClient,
+  getApifyClient,
+  type ApifyClient,
+  type ApifyRunStatus,
+} from "@/lib/apify/client";
+import type { NormalizedDatasetItem, Platform } from "@/lib/adapters/types";
+import { buildDemoDatasetItems } from "@/lib/scraping/demo-dataset";
+import { formatDurationMs } from "@/lib/scraping/format";
+import {
+  DEMO_RUN_COST_USD,
+  MAX_WORKSPACE_CONCURRENT_RUNS,
+  STEP_NAMES,
+} from "@/lib/scraping/constants";
+import { roundUsd } from "@/lib/scraping/budget-math";
+import { plannedPlatformMap, type ScrapeTarget } from "@/lib/scraping/run-plan";
+import type { PublicRun, RunLog, RunLogEntry, RunStep } from "@/lib/scraping/types";
+import { recomputeWorkspaceScores } from "@/lib/scoring-db";
+import { BudgetCapError } from "@/server/scraping/errors";
+import { mapRunRow, type ConnectionRow } from "@/server/scraping/mappers";
+import { upsertNormalizedItems, type UpsertResult } from "@/server/scraping/post-upsert";
+import {
+  buildWorkspaceRunPlan,
+  type WorkspaceSettingsRecord,
+} from "@/server/scraping/settings";
+import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
+import { enqueue, QUEUE } from "./queue";
 
 export interface ScrapeRunJob {
   workspaceId: string;
@@ -8,8 +39,1021 @@ export interface ScrapeRunJob {
   dryRun?: boolean;
 }
 
+export interface ProcessScrapeRunDeps {
+  now?: () => Date;
+  apifyClient?: ApifyClient;
+  sleep?: (ms: number) => Promise<void>;
+  pollIntervalMs?: number;
+  maxWaitMs?: number;
+  useClientDataset?: boolean;
+  skipReenqueue?: boolean;
+}
+
+export interface ProcessScrapeRunResult {
+  runId: string;
+  status: "succeeded" | "partial" | "failed" | "skipped" | "deferred";
+  skipped?: boolean;
+  error?: string;
+  postsNew?: number;
+  costUsd?: number;
+}
+
+interface PlatformRunState {
+  platform: Platform;
+  actor: string;
+  targets: ScrapeTarget[];
+  reserveUsd: number;
+  maxItems: number;
+  runId: string | null;
+  datasetId: string | null;
+  status: "pending" | "started" | "succeeded" | "failed";
+  initialStatus: ApifyRunStatus["status"] | null;
+  usageUsd: number;
+  error?: string;
+}
+
+interface RunUpdate {
+  status?: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  durationMs?: number | null;
+  creators?: number;
+  postsScanned?: number;
+  postsNew?: number;
+  postsByPlatform?: Record<string, number>;
+  costUsd?: number | string;
+  reservedUsd?: number | string;
+  contributedCount?: number;
+  error?: string | null;
+  note?: string | null;
+  logs?: RunLog[];
+  steps?: RunStep[];
+  actor?: string | null;
+  apifyRunId?: string | null;
+  datasetId?: string | null;
+}
+
+const RUN_COLUMNS: Record<keyof RunUpdate, { col: string; json?: boolean }> = {
+  status: { col: "status" },
+  startedAt: { col: "started_at" },
+  finishedAt: { col: "finished_at" },
+  durationMs: { col: "duration_ms" },
+  creators: { col: "creators" },
+  postsScanned: { col: "posts_scanned" },
+  postsNew: { col: "posts_new" },
+  postsByPlatform: { col: "posts_by_platform", json: true },
+  costUsd: { col: "cost_usd" },
+  reservedUsd: { col: "reserved_usd" },
+  contributedCount: { col: "contributed_count" },
+  error: { col: "error" },
+  note: { col: "note" },
+  logs: { col: "logs", json: true },
+  steps: { col: "steps", json: true },
+  actor: { col: "actor" },
+  apifyRunId: { col: "apify_run_id" },
+  datasetId: { col: "dataset_id" },
+};
+
+async function updateRunColumns(runId: string, fields: RunUpdate): Promise<void> {
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const def = RUN_COLUMNS[key as keyof RunUpdate];
+    if (!def) continue;
+    params.push(def.json ? JSON.stringify(value) : value);
+    sets.push(`${def.col} = $${params.length}${def.json ? "::jsonb" : ""}`);
+  }
+  if (!sets.length) return;
+  params.push(runId);
+  await pool.query(`update scrape_runs set ${sets.join(", ")} where id = $${params.length}`, params);
+}
+
+function normalizeSteps(steps: RunStep[] | undefined): RunStep[] {
+  const existing = Array.isArray(steps) ? steps : [];
+  const byName = new Map(existing.map((s) => [s.name, s]));
+  const out: RunStep[] = STEP_NAMES.map((name) => byName.get(name) ?? { name, status: "pending" });
+  for (const step of existing) {
+    if (!STEP_NAMES.includes(step.name as (typeof STEP_NAMES)[number])) out.push(step);
+  }
+  return out;
+}
+
+function isTerminalStatus(status: string): boolean {
+  return status === "SUCCEEDED" || status === "FAILED" || status === "ABORTED" || status === "TIMED-OUT";
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err ?? "unknown error");
+}
+
+function sanitizeError(err: unknown): string {
+  return messageOf(err).replace(/\s+/g, " ").trim().slice(0, 500) || "Unexpected error";
+}
+
+function isAuthError(err: unknown): boolean {
+  const msg = messageOf(err);
+  return /\(HTTP 401\)|\(HTTP 403\)|\b401\b|\b403\b|unauthorized|invalid token|token.*invalid|authentication/i.test(
+    msg,
+  );
+}
+
+function isRetryableError(err: unknown): boolean {
+  const msg = messageOf(err);
+  if (/\(HTTP 429\)|\(HTTP 5\d\d\)|\b429\b|\b5\d\d\b/.test(msg)) return true;
+  return /fetch failed|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up/i.test(msg);
+}
+
+function parseStoredIds(value: string | null): (string | null)[] {
+  if (!value) return [];
+  return value.split(",").map((part) => (part.trim() ? part.trim() : null));
+}
+
+function joinIds(values: (string | null)[]): string | null {
+  if (!values.some(Boolean)) return null;
+  return values.map((value) => value ?? "").join(",");
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function markConnectionInvalid(connectionId: string): Promise<void> {
+  await pool
+    .query("update provider_connections set status = 'invalid', updated_at = now() where id = $1", [
+      connectionId,
+    ])
+    .catch(() => undefined);
+}
+
+async function prepareApifyClient(
+  settings: WorkspaceSettingsRecord,
+  connection: ConnectionRow,
+  deps: ProcessScrapeRunDeps,
+): Promise<{ demo: boolean; client: ApifyClient; token: string } | { error: string; invalidate?: boolean }> {
+  const demoWorkspace = settings.demoMode || isDemoMode() || connection.status === "demo";
+  if (demoWorkspace) {
+    return {
+      demo: true,
+      client: deps.apifyClient ?? new MockApifyClient(),
+      token: "apify_api_demo_local",
+    };
+  }
+  if (!connection.secretCiphertext) {
+    return { error: "No Apify key connected. Replace the key in Scraping or enable demo mode." };
+  }
+  let token: string;
+  try {
+    token = decryptSecret(connection.secretCiphertext, {
+      workspaceId: connection.workspaceId,
+      connectionId: connection.id,
+      provider: connection.provider,
+      masterKey: env.OPENEDEN_MASTER_KEY,
+    });
+  } catch {
+    return {
+      error: "Stored Apify key could not be decrypted. Replace the key in Scraping.",
+      invalidate: true,
+    };
+  }
+  if (token.startsWith("apify_api_demo_")) {
+    return { demo: true, client: deps.apifyClient ?? new MockApifyClient(), token };
+  }
+  return { demo: false, client: deps.apifyClient ?? getApifyClient({ demoMode: false, token }), token };
+}
+
+export async function processScrapeRun(
+  data: ScrapeRunJob,
+  deps: ProcessScrapeRunDeps = {},
+): Promise<ProcessScrapeRunResult> {
+  if (!data?.runId || !data?.workspaceId) throw new Error("Scrape run job missing runId/workspaceId");
+  const { runId, workspaceId } = data;
+  const nowFn = deps.now ?? (() => new Date());
+  const sleep = deps.sleep ?? defaultSleep;
+  const pollIntervalDefault = deps.pollIntervalMs ?? 2000;
+  const maxWaitMs = deps.maxWaitMs ?? 10 * 60 * 1000;
+
+  // 1) Claim the run atomically (per-run advisory lock + queued -> running transition).
+  let run: PublicRun;
+  let resumed = false;
+  const claimClient = await pool.connect();
+  try {
+    await claimClient.query("begin");
+    await claimClient.query("select pg_advisory_xact_lock(hashtext($1))", [`scrape-process:${runId}`]);
+    const rowRes = await claimClient.query(
+      "select * from scrape_runs where id = $1 and workspace_id = $2 limit 1",
+      [runId, workspaceId],
+    );
+    const row = rowRes.rows[0];
+    if (!row) {
+      await claimClient.query("commit");
+      return { runId, status: "skipped", skipped: true };
+    }
+    const status = String(row.status);
+    if (status === "succeeded" || status === "partial" || status === "failed") {
+      await claimClient.query("commit");
+      return { runId, status: "skipped", skipped: true };
+    }
+    if (status === "queued") {
+      const runningRes = await claimClient.query(
+        "select count(*)::int as n from scrape_runs where workspace_id = $1 and status = 'running' and id <> $2",
+        [workspaceId, runId],
+      );
+      if (Number(runningRes.rows[0]?.n ?? 0) >= MAX_WORKSPACE_CONCURRENT_RUNS) {
+        await claimClient.query("commit");
+        if (!deps.skipReenqueue) {
+          await enqueue(
+            QUEUE.SCRAPE_RUN,
+            { workspaceId, runId, requestedBy: data.requestedBy },
+            { startAfter: 2 },
+          ).catch(() => undefined);
+        }
+        return { runId, status: "deferred" };
+      }
+      const nowIso = nowFn().toISOString();
+      const upd = await claimClient.query(
+        `update scrape_runs
+            set status = 'running', started_at = coalesce(started_at, $3::timestamptz), error = null
+          where id = $1 and workspace_id = $2 and status = 'queued'
+          returning *`,
+        [runId, workspaceId, nowIso],
+      );
+      await claimClient.query("commit");
+      run = mapRunRow(upd.rows[0]);
+      resumed = false;
+    } else {
+      await claimClient.query("commit");
+      run = mapRunRow(row);
+      resumed = true;
+    }
+  } catch (err) {
+    await claimClient.query("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    claimClient.release();
+  }
+
+  const steps = normalizeSteps(run.steps);
+  const logs: RunLog[] = Array.isArray(run.logs) ? [...run.logs] : [];
+  const stepStartedMs = new Map<string, number>();
+  const startedAt = run.startedAt ? new Date(run.startedAt) : nowFn();
+  let reservedUsd = run.reservedUsd;
+  let finalized = false;
+
+  const markStep = (name: string, status: RunStep["status"], detail?: string) => {
+    const idx = steps.findIndex((s) => s.name === name);
+    const currentMs = nowFn().getTime();
+    if (status === "running") stepStartedMs.set(name, currentMs);
+    const ms =
+      status === "done" || status === "failed"
+        ? Math.max(0, currentMs - (stepStartedMs.get(name) ?? currentMs))
+        : undefined;
+    if (idx >= 0) {
+      steps[idx] = {
+        ...steps[idx],
+        status,
+        ...(ms !== undefined ? { ms } : {}),
+        ...(detail ? { detail } : {}),
+      };
+    } else {
+      steps.push({ name, status, ...(ms !== undefined ? { ms } : {}), ...(detail ? { detail } : {}) });
+    }
+  };
+
+  const addLog = (level: RunLogEntry["level"], text: string) => {
+    logs.push({ at: nowFn().toISOString(), level, text });
+  };
+
+  const flush = async (extra: RunUpdate = {}) => {
+    await updateRunColumns(runId, { steps, logs, ...extra });
+  };
+
+  const finalize = async (params: {
+    status: "succeeded" | "partial" | "failed";
+    error?: string | null;
+    note?: string | null;
+    creators: number;
+    postsScanned: number;
+    postsNew: number;
+    postsByPlatform: Record<string, number>;
+    costUsd: number;
+    contributedCount: number;
+    actor?: string | null;
+    apifyRunId?: string | null;
+    datasetId?: string | null;
+  }): Promise<ProcessScrapeRunResult> => {
+    const finished = nowFn();
+    const durationMs = Math.max(0, finished.getTime() - startedAt.getTime());
+    if (params.status === "failed") {
+      addLog("error", `Run failed · ${params.error ?? "Unknown error"}`);
+    } else {
+      addLog(
+        "ok",
+        `Done · ${params.postsNew} new posts · $${params.costUsd.toFixed(2)} · ${formatDurationMs(durationMs)}`,
+      );
+      if (params.contributedCount > 0) {
+        addLog("info", `${params.contributedCount} public posts contributed to OpenEden Library`);
+      }
+    }
+    finalized = true;
+    await updateRunColumns(runId, {
+      status: params.status,
+      finishedAt: finished.toISOString(),
+      durationMs,
+      creators: params.creators,
+      postsScanned: params.postsScanned,
+      postsNew: params.postsNew,
+      postsByPlatform: params.postsByPlatform,
+      costUsd: params.costUsd,
+      reservedUsd,
+      contributedCount: params.contributedCount,
+      error: params.error ?? null,
+      note: params.note ?? null,
+      steps,
+      logs,
+      actor: params.actor,
+      apifyRunId: params.apifyRunId,
+      datasetId: params.datasetId,
+    });
+    await pool
+      .query("update scrape_jobs set status = $1, updated_at = now() where workspace_id = $2 and payload->>'runId' = $3", [
+        params.status,
+        workspaceId,
+        runId,
+      ])
+      .catch(() => undefined);
+    await pool
+      .query(
+        "update tracking_configs set last_run_at = $1, last_error = $2, updated_at = $1 where workspace_id = $3 and enabled = true",
+        [finished.toISOString(), params.status === "failed" ? params.error ?? "Run failed" : null, workspaceId],
+      )
+      .catch(() => undefined);
+    return {
+      runId,
+      status: params.status,
+      error: params.error ?? undefined,
+      postsNew: params.postsNew,
+      costUsd: params.costUsd,
+    };
+  };
+
+  try {
+    const { plan, settings, connection } = await buildWorkspaceRunPlan(workspaceId);
+    const plannedZeros = plannedPlatformMap(plan);
+    let platformRuns: PlatformRunState[] = [];
+    let client: ApifyClient | null = null;
+    let token = "";
+    let demo = false;
+
+    if (resumed) {
+      if (!run.apifyRunId) {
+        markStep("Start actor", "failed", "Interrupted before Apify run was recorded");
+        addLog(
+          "error",
+          "Run was interrupted before an Apify run id was recorded; not auto-restarting.",
+        );
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: "Run was interrupted before an Apify run id was recorded; not auto-restarting.",
+          creators: plan.creatorsCount,
+          postsScanned: run.postsScanned,
+          postsNew: run.postsNew,
+          postsByPlatform: run.postsByPlatform ?? plannedZeros,
+          costUsd: 0,
+          contributedCount: run.contributedCount,
+          actor: run.actor,
+          apifyRunId: run.apifyRunId,
+          datasetId: run.datasetId,
+        });
+      }
+      const prepared = await prepareApifyClient(settings, connection, deps);
+      if ("error" in prepared) {
+        if (prepared.invalidate) await markConnectionInvalid(connection.id);
+        markStep("Decrypt key", "failed", prepared.error);
+        addLog("error", prepared.error);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: prepared.error,
+          creators: run.creators,
+          postsScanned: run.postsScanned,
+          postsNew: run.postsNew,
+          postsByPlatform: run.postsByPlatform ?? plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+          actor: run.actor,
+          apifyRunId: run.apifyRunId,
+          datasetId: run.datasetId,
+        });
+      }
+      client = prepared.client;
+      token = prepared.token;
+      demo = prepared.demo;
+      const storedRunIds = parseStoredIds(run.apifyRunId);
+      const storedDatasetIds = parseStoredIds(run.datasetId);
+      platformRuns = plan.platforms.map((entry, index) => ({
+        platform: entry.platform,
+        actor: entry.actor,
+        targets: entry.targets,
+        reserveUsd: entry.reserveUsd,
+        maxItems: entry.maxItems,
+        runId: storedRunIds[index] ?? null,
+        datasetId: storedDatasetIds[index] ?? null,
+        status: storedRunIds[index] ? "started" : "failed",
+        initialStatus: null,
+        usageUsd: 0,
+        error: storedRunIds[index] ? undefined : "Actor run was not recorded",
+      }));
+      addLog("warn", "Resuming existing Apify run(s) — started actors are never auto-restarted");
+      try {
+        const resumedReserve = await reserveBudget({
+          workspaceId,
+          runId,
+          connectionId: connection.id,
+          amountUsd: plan.reserveUsd,
+          now: nowFn(),
+        });
+        reservedUsd = resumedReserve.amountUsd;
+      } catch (err) {
+        const msg = sanitizeError(err);
+        markStep("Reserve budget", "failed", msg);
+        addLog("error", msg);
+        return await finalize({
+          status: "failed",
+          error: msg,
+          creators: run.creators,
+          postsScanned: run.postsScanned,
+          postsNew: run.postsNew,
+          postsByPlatform: run.postsByPlatform ?? plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+          actor: run.actor,
+          apifyRunId: run.apifyRunId,
+          datasetId: run.datasetId,
+        });
+      }
+      await flush({ reservedUsd });
+    } else {
+      addLog(
+        "info",
+        `Worker picked up ${runId} · trigger ${run.trigger} · ${plan.creatorsCount} creators`,
+      );
+      await flush({ creators: plan.creatorsCount, postsByPlatform: plannedZeros });
+
+      if (plan.creatorsCount === 0) {
+        markStep("Reserve budget", "done");
+        for (const name of STEP_NAMES) {
+          if (name !== "Reserve budget") markStep(name, "done");
+        }
+        addLog("info", "No enabled platforms or tracked creators configured — nothing to scrape");
+        return await finalize({
+          status: "succeeded",
+          creators: 0,
+          postsScanned: 0,
+          postsNew: 0,
+          postsByPlatform: plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+          actor: plan.platforms[0]?.actor ?? null,
+        });
+      }
+
+      // Reserve budget under a DB lock (idempotent hold).
+      markStep("Reserve budget", "running");
+      await flush();
+      try {
+        const reserved = await reserveBudget({
+          workspaceId,
+          runId,
+          connectionId: connection.id,
+          amountUsd: plan.reserveUsd,
+          now: nowFn(),
+        });
+        reservedUsd = reserved.amountUsd;
+        markStep("Reserve budget", "done");
+        addLog(
+          "info",
+          `Reserved $${reservedUsd.toFixed(2)} budget hold · ${plan.creatorsCount} creators across ${plan.platforms
+            .map((p) => p.platform)
+            .join(", ")}`,
+        );
+        await flush({ reservedUsd, creators: plan.creatorsCount, postsByPlatform: plannedZeros });
+      } catch (err) {
+        if (!(err instanceof BudgetCapError)) throw err;
+        markStep("Reserve budget", "failed", err.message);
+        addLog("error", err.message);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: err.message,
+          creators: plan.creatorsCount,
+          postsScanned: 0,
+          postsNew: 0,
+          postsByPlatform: plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+        });
+      }
+
+      // Decrypt key / choose client.
+      markStep("Decrypt key", "running");
+      await flush();
+      const prepared = await prepareApifyClient(settings, connection, deps);
+      if ("error" in prepared) {
+        if (prepared.invalidate) await markConnectionInvalid(connection.id);
+        markStep("Decrypt key", "failed", prepared.error);
+        addLog("error", prepared.error);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: prepared.error,
+          creators: plan.creatorsCount,
+          postsScanned: 0,
+          postsNew: 0,
+          postsByPlatform: plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+        });
+      }
+      client = prepared.client;
+      token = prepared.token;
+      demo = prepared.demo;
+      markStep("Decrypt key", "done");
+      if (demo) {
+        addLog("info", "Demo mode · mocked Apify client (no network, no external spend)");
+      } else {
+        addLog("info", `Decrypted workspace Apify key (••••${connection.last4 ?? "????"}) in memory only`);
+      }
+      await flush();
+
+      // Start one Apify actor run per enabled platform with tracked creators.
+      markStep("Start actor", "running");
+      await flush();
+      platformRuns = [];
+      for (const entry of plan.platforms) {
+        const state: PlatformRunState = {
+          platform: entry.platform,
+          actor: entry.actor,
+          targets: entry.targets,
+          reserveUsd: entry.reserveUsd,
+          maxItems: entry.maxItems,
+          runId: null,
+          datasetId: null,
+          status: "pending",
+          initialStatus: null,
+          usageUsd: 0,
+        };
+        const adapter = getAdapter(entry.platform);
+        const handles = entry.targets.map((t) => t.handle).filter(Boolean);
+        const input = adapter.buildInput(handles, entry.maxItems, undefined, entry.actor);
+        try {
+          const started = await client.startActorRun({
+            token,
+            actor: entry.actor,
+            input,
+            maxTotalChargeUsd: entry.reserveUsd,
+          });
+          state.runId = started.id;
+          state.datasetId = started.datasetId ?? null;
+          state.initialStatus = started.status;
+          state.usageUsd = started.usageTotalUsd ?? 0;
+          if (started.status === "FAILED" || started.status === "ABORTED" || started.status === "TIMED-OUT") {
+            state.status = "failed";
+            state.error = started.error ?? `Apify run ${started.status.toLowerCase()}`;
+            addLog("error", `Platform ${entry.platform} actor run failed: ${state.error}`);
+            if (isAuthError(state.error)) {
+              await markConnectionInvalid(connection.id);
+            }
+          } else {
+            state.status = "started";
+            addLog(
+              "info",
+              `Apify actor ${entry.actor} started · ${entry.targets.length} creators on ${entry.platform} · maxTotalChargeUsd $${entry.reserveUsd.toFixed(2)} · run ${started.id}`,
+            );
+          }
+        } catch (err) {
+          const msg = sanitizeError(err);
+          state.status = "failed";
+          state.error = msg;
+          addLog("warn", `Platform ${entry.platform} failed to start: ${msg}`);
+          if (isAuthError(err)) {
+            await markConnectionInvalid(connection.id);
+            addLog("error", "Apify rejected the token — connection marked invalid");
+          }
+        }
+        platformRuns.push(state);
+      }
+
+      const started = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+      const actor = platformRuns[0]?.actor ?? plan.platforms[0]?.actor ?? null;
+      const apifyRunIds = joinIds(platformRuns.map((p) => p.runId));
+      const datasetIds = joinIds(platformRuns.map((p) => p.datasetId));
+      if (!started.length) {
+        const firstError = platformRuns.find((p) => p.error)?.error ?? "All Apify actor starts failed";
+        markStep("Start actor", "failed", firstError);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: firstError,
+          creators: plan.creatorsCount,
+          postsScanned: 0,
+          postsNew: 0,
+          postsByPlatform: plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+          actor,
+          apifyRunId: apifyRunIds,
+          datasetId: datasetIds,
+        });
+      }
+      if (started.length < platformRuns.length) {
+        markStep("Start actor", "done", `${started.length}/${platformRuns.length} platforms started`);
+      } else {
+        markStep("Start actor", "done");
+      }
+      await flush({ actor, apifyRunId: apifyRunIds, datasetId: datasetIds });
+    }
+
+    if (!client) throw new Error("Apify client was not initialised");
+
+    // 2) Poll non-terminal actor runs with bounded backoff.
+    markStep("Poll dataset", "running");
+    await flush();
+
+    for (const entry of platformRuns) {
+      if (entry.status === "failed" || !entry.runId) continue;
+      if (resumed && demo) {
+        entry.status = "succeeded";
+        entry.usageUsd = entry.usageUsd || DEMO_RUN_COST_USD;
+        continue;
+      }
+      if (entry.initialStatus && isTerminalStatus(entry.initialStatus)) {
+        if (entry.initialStatus === "SUCCEEDED") {
+          entry.status = "succeeded";
+        } else {
+          entry.status = "failed";
+          entry.error = entry.error ?? `Apify run ${entry.initialStatus.toLowerCase()}`;
+        }
+        continue;
+      }
+      let st: ApifyRunStatus | null = null;
+      const pollStarted = Date.now();
+      let interval = pollIntervalDefault;
+      let retries = 0;
+      while (true) {
+        if (Date.now() - pollStarted > maxWaitMs) {
+          entry.status = "failed";
+          entry.error = "Timed out waiting for Apify run";
+          break;
+        }
+        await sleep(interval);
+        interval = Math.min(15000, Math.max(interval + 1, Math.round(interval * 1.5)));
+        try {
+          st = await client.getRun(entry.runId, token);
+          retries = 0;
+        } catch (err) {
+          if (isRetryableError(err) && retries < 5) {
+            retries += 1;
+            continue;
+          }
+          const msg = sanitizeError(err);
+          entry.status = "failed";
+          entry.error = msg;
+          if (isAuthError(err)) await markConnectionInvalid(connection.id);
+          break;
+        }
+        if (isTerminalStatus(st.status)) break;
+      }
+      if (entry.status === "failed") continue;
+      if (st) {
+        entry.datasetId = st.datasetId ?? entry.datasetId;
+        entry.usageUsd = st.usageTotalUsd ?? entry.usageUsd;
+        if (st.status === "SUCCEEDED") {
+          entry.status = "succeeded";
+        } else {
+          entry.status = "failed";
+          entry.error = st.error ?? `Apify run ${st.status.toLowerCase()}`;
+          if (isAuthError(entry.error)) await markConnectionInvalid(connection.id);
+        }
+      }
+    }
+
+    const polledSucceeded = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+    const polledFailed = platformRuns.filter((p) => p.status === "failed");
+    if (!polledSucceeded.length) {
+      const firstError = polledFailed.find((p) => p.error)?.error ?? "All Apify runs failed";
+      markStep("Poll dataset", "failed", firstError);
+      addLog("error", firstError);
+      const observedFailed = roundUsd(
+        platformRuns.reduce((sum, p) => sum + p.usageUsd, 0),
+        6,
+      );
+      if (observedFailed > 0) {
+        await settleBudget({ workspaceId, runId, observedUsd: observedFailed, reservedUsd, now: nowFn() }).catch(
+          () => undefined,
+        );
+      } else {
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+      }
+      return await finalize({
+        status: "failed",
+        error: firstError,
+        creators: plan.creatorsCount,
+        postsScanned: 0,
+        postsNew: 0,
+        postsByPlatform: plannedZeros,
+        costUsd: observedFailed,
+        contributedCount: 0,
+        actor: platformRuns[0]?.actor ?? null,
+        apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
+        datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
+      });
+    }
+    markStep(
+      "Poll dataset",
+      "done",
+      polledFailed.length ? `${polledFailed.length} platform run(s) failed` : undefined,
+    );
+    addLog(
+      "info",
+      `Polled Apify datasets · ${polledSucceeded.length} succeeded${polledFailed.length ? `, ${polledFailed.length} failed` : ""}`,
+    );
+    await flush({
+      apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
+      datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
+    });
+
+    // 3) Fetch datasets, normalize through adapters, upsert posts + metrics.
+    markStep("Normalize & upsert", "running");
+    await flush();
+
+    const normalized: NormalizedDatasetItem[] = [];
+    const fetchErrors: { platform: string; error: string }[] = [];
+    const fetchNow = nowFn();
+    for (const entry of polledSucceeded) {
+      let rawItems: Record<string, unknown>[] = [];
+      try {
+        if (deps.useClientDataset) {
+          if (!entry.datasetId) throw new Error("Dataset id missing");
+          let attempt = 0;
+          while (true) {
+            try {
+              rawItems = await client.fetchDatasetItems(entry.datasetId, token);
+              break;
+            } catch (err) {
+              if (isRetryableError(err) && attempt < 4) {
+                attempt += 1;
+                await sleep(Math.min(5000, Math.max(1, pollIntervalDefault) * 2 ** attempt));
+                continue;
+              }
+              throw err;
+            }
+          }
+        } else if (demo) {
+          rawItems = buildDemoDatasetItems({
+            platform: entry.platform,
+            actor: entry.actor,
+            runId,
+            targets: entry.targets,
+            now: fetchNow,
+          });
+        } else {
+          if (!entry.datasetId) throw new Error("Dataset id missing");
+          let attempt = 0;
+          while (true) {
+            try {
+              rawItems = await client.fetchDatasetItems(entry.datasetId, token);
+              break;
+            } catch (err) {
+              if (isRetryableError(err) && attempt < 4) {
+                attempt += 1;
+                await sleep(Math.min(5000, Math.max(1, pollIntervalDefault) * 2 ** attempt));
+                continue;
+              }
+              throw err;
+            }
+          }
+        }
+      } catch (err) {
+        const msg = sanitizeError(err);
+        fetchErrors.push({ platform: entry.platform, error: msg });
+        entry.status = "failed";
+        entry.error = msg;
+        addLog("warn", `Dataset fetch failed for ${entry.platform}: ${msg}`);
+        if (isAuthError(err)) await markConnectionInvalid(connection.id);
+        continue;
+      }
+
+      const adapter = getAdapter(entry.platform);
+      for (const raw of rawItems) {
+        try {
+          const item = adapter.normalizeDatasetItem(raw, {
+            platform: entry.platform,
+            actor: entry.actor,
+            workspaceId,
+            asOf: fetchNow,
+          });
+          if (item) normalized.push(item);
+        } catch {
+          // tolerate malformed individual items
+        }
+      }
+    }
+
+    let upsertResult: UpsertResult = {
+      scanned: 0,
+      created: 0,
+      updated: 0,
+      warnings: 0,
+      byPlatform: {},
+    };
+    if (normalized.length > 0) {
+      const tx = await pool.connect();
+      try {
+        await tx.query("begin");
+        upsertResult = await upsertNormalizedItems(tx, {
+          workspaceId,
+          runId,
+          items: normalized,
+          now: nowFn(),
+        });
+        await tx.query("commit");
+      } catch (err) {
+        await tx.query("rollback").catch(() => undefined);
+        throw err;
+      } finally {
+        tx.release();
+      }
+    }
+
+    const postsByPlatform: Record<string, number> = { ...plannedZeros };
+    for (const [platform, counts] of Object.entries(upsertResult.byPlatform)) {
+      postsByPlatform[platform] = counts.scanned;
+    }
+    addLog(
+      "info",
+      `Normalized ${upsertResult.scanned} posts · ${upsertResult.created} new · ${upsertResult.updated} updated${
+        upsertResult.warnings ? ` · ${upsertResult.warnings} adapter warnings` : ""
+      }`,
+    );
+    if (fetchErrors.length) {
+      markStep(
+        "Normalize & upsert",
+        "done",
+        `${fetchErrors.length} platform dataset(s) failed`,
+      );
+      addLog("warn", `Some datasets failed: ${fetchErrors.map((f) => `${f.platform}: ${f.error}`).join("; ")}`);
+    } else {
+      markStep("Normalize & upsert", "done");
+    }
+    await flush({
+      postsScanned: upsertResult.scanned,
+      postsNew: upsertResult.created,
+      postsByPlatform,
+      apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
+      datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
+    });
+
+    if (normalized.length === 0 && fetchErrors.length === polledSucceeded.length) {
+      const firstError = fetchErrors[0]?.error ?? "Could not fetch dataset items";
+      markStep("Recompute scores", "pending");
+      const observedFailed = roundUsd(
+        platformRuns.reduce((sum, p) => sum + p.usageUsd, 0),
+        6,
+      );
+      if (observedFailed > 0) {
+        await settleBudget({ workspaceId, runId, observedUsd: observedFailed, reservedUsd, now: nowFn() }).catch(
+          () => undefined,
+        );
+      } else {
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+      }
+      return await finalize({
+        status: "failed",
+        error: firstError,
+        creators: plan.creatorsCount,
+        postsScanned: 0,
+        postsNew: 0,
+        postsByPlatform,
+        costUsd: observedFailed,
+        contributedCount: 0,
+        actor: platformRuns[0]?.actor ?? null,
+        apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
+        datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
+      });
+    }
+
+    // 4) Recompute baselines + scores.
+    markStep("Recompute scores", "running");
+    await flush();
+    let scoreError: string | null = null;
+    try {
+      await recomputeWorkspaceScores(workspaceId, { asOf: nowFn() });
+      markStep("Recompute scores", "done");
+      addLog("info", "Recomputed creator medians and outlier scores");
+    } catch (err) {
+      scoreError = sanitizeError(err);
+      markStep("Recompute scores", "failed", scoreError);
+      addLog("warn", `Score recompute failed: ${scoreError}`);
+    }
+    await flush();
+
+    // 5) Settle observed Apify usage (hold -> settle; idempotent).
+    const observedUsd = roundUsd(
+      platformRuns.reduce((sum, p) => sum + (Number.isFinite(p.usageUsd) ? p.usageUsd : 0), 0),
+      6,
+    );
+    const settlement = await settleBudget({
+      workspaceId,
+      runId,
+      observedUsd,
+      reservedUsd,
+      now: nowFn(),
+    });
+    addLog(
+      "ok",
+      `Settled observed cost $${settlement.settledUsd.toFixed(2)} (reserved $${reservedUsd.toFixed(2)})`,
+    );
+
+    // 6) Final status.
+    const failedPlatforms = platformRuns.filter((p) => p.status === "failed" || !p.runId);
+    const succeededPlatforms = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+    let status: "succeeded" | "partial" | "failed" = "succeeded";
+    let error: string | null = null;
+    let note: string | null = null;
+    if (!succeededPlatforms.length) {
+      status = "failed";
+      error =
+        failedPlatforms.find((p) => p.error)?.error ??
+        fetchErrors[0]?.error ??
+        "All platforms failed";
+    } else if (failedPlatforms.length > 0 || fetchErrors.length > 0 || scoreError) {
+      status = "partial";
+      const parts: string[] = [];
+      if (failedPlatforms.length) {
+        parts.push(
+          `${failedPlatforms.length} of ${platformRuns.length} platform(s) failed: ${
+            failedPlatforms.find((p) => p.error)?.error ?? "unknown error"
+          }`,
+        );
+      }
+      if (fetchErrors.length && !failedPlatforms.length) {
+        parts.push(`${fetchErrors.length} dataset fetch(es) failed: ${fetchErrors[0].error}`);
+      }
+      if (scoreError) parts.push(`score recompute failed: ${scoreError}`);
+      note = parts.join(" · ").slice(0, 500);
+    }
+    if (status === "succeeded" && upsertResult.scanned === 0) {
+      note = "No new posts returned by the actors";
+    }
+    const contributedCount = settings.contributorOptIn ? upsertResult.created : 0;
+
+    return await finalize({
+      status,
+      error,
+      note,
+      creators: plan.creatorsCount,
+      postsScanned: upsertResult.scanned,
+      postsNew: upsertResult.created,
+      postsByPlatform,
+      costUsd: settlement.settledUsd,
+      contributedCount,
+      actor: platformRuns[0]?.actor ?? null,
+      apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
+      datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
+    });
+  } catch (err) {
+    if (finalized) throw err;
+    const message = sanitizeError(err);
+    console.error(`[scrape-processor] ${runId} error: ${message}`);
+    await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+    const runningStep = steps.find((s) => s.status === "running");
+    if (runningStep) markStep(runningStep.name, "failed", message);
+    addLog("error", message);
+    await updateRunColumns(runId, {
+      status: "failed",
+      finishedAt: nowFn().toISOString(),
+      durationMs: Math.max(0, nowFn().getTime() - startedAt.getTime()),
+      error: message,
+      steps,
+      logs,
+    }).catch(() => undefined);
+    await pool
+      .query("update scrape_jobs set status = 'failed', updated_at = now() where workspace_id = $1 and payload->>'runId' = $2", [
+        workspaceId,
+        runId,
+      ])
+      .catch(() => undefined);
+    return { runId, status: "failed", error: message };
+  }
+}
+
 export async function scrapeRunHandler(job: Job<ScrapeRunJob>): Promise<void> {
   const data = job.data;
-  if (!data?.runId) throw new Error("Scrape run job missing runId");
-  console.log(`[scrape-processor] received ${data.runId} for ${data.workspaceId}`);
+  if (!data?.runId || !data?.workspaceId) throw new Error("Scrape run job missing runId/workspaceId");
+  const result = await processScrapeRun(data);
+  console.log(
+    `[scrape-processor] ${data.runId} → ${result.status}${result.error ? ` (${result.error})` : ""}`,
+  );
 }

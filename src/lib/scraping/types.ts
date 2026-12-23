@@ -1,0 +1,148 @@
+import type { Platform } from "@/lib/adapters/registry";
+
+export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
+export type RunTrigger = "scheduled" | "manual" | "onboarding";
+
+export const ACTIVE_RUN_STATUSES: RunStatus[] = ["queued", "running"];
+export const TERMINAL_RUN_STATUSES: RunStatus[] = ["succeeded", "partial", "failed"];
+
+export interface RunStep {
+  name: string;
+  status: "pending" | "running" | "done" | "failed" | string;
+  ms?: number;
+  detail?: string;
+}
+
+export interface RunLogEntry {
+  at?: string;
+  level?: "info" | "ok" | "warn" | "error" | string;
+  text: string;
+}
+
+export type RunLog = string | RunLogEntry;
+
+export interface PublicRun {
+  id: string;
+  workspaceId: string;
+  status: RunStatus;
+  trigger: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  creators: number;
+  postsScanned: number;
+  postsNew: number;
+  postsByPlatform: Record<string, number>;
+  costUsd: number;
+  reservedUsd: number;
+  contributedCount: number;
+  error: string | null;
+  note: string | null;
+  logs: RunLog[];
+  steps: RunStep[];
+  actor: string | null;
+  apifyRunId: string | null;
+  datasetId: string | null;
+  createdAt: string;
+}
+
+export interface PublicConnection {
+  id: string;
+  provider: string;
+  label: string;
+  status: string;
+  last4: string | null;
+  maskedKey: string;
+  hasKey: boolean;
+  budgetCapUsd: number;
+  testedAt: string | null;
+  actorConfig: Record<string, { actor?: string; enabled?: boolean }>;
+  updatedAt: string | null;
+}
+
+export interface PlatformCard {
+  key: Platform;
+  name: string;
+  short: string;
+  icon: string;
+  actor: string;
+  primaryActor: string;
+  fallbackActor: string;
+  actorChoice: string;
+  usingFallback: boolean;
+  enabled: boolean;
+  price: string;
+  unit: string;
+  note: string;
+  handleHint: string;
+  creators: number;
+  posts: number;
+}
+
+export interface LibrarySummary {
+  contributorOptIn: boolean;
+  pending: number;
+  sent: number;
+  failed: number;
+  lastSyncAt: string | null;
+}
+
+export interface ScrapingStats {
+  trackedCreators: number;
+  postsTotal: number;
+  spendUsd: number;
+  budgetCapUsd: number;
+  budgetPercent: number;
+  nextRunAt: string;
+  dailyTime: string;
+  timezone: string;
+  enabledPlatforms: Platform[];
+}
+
+export interface ScrapingSnapshot {
+  fetchedAt: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspace: {
+    timezone: string;
+    dailyTime: string;
+    maxPostsPerRun: number;
+  };
+  stats: ScrapingStats;
+  runs: PublicRun[];
+  platforms: PlatformCard[];
+  connection: PublicConnection;
+  library: LibrarySummary;
+  demoMode: boolean;
+}
+
+export interface RunListResponse {
+  runs: PublicRun[];
+}
+
+export interface RunResponse {
+  run: PublicRun;
+}
+
+export interface TestConnectionResponse {
+  ok: boolean;
+  username?: string;
+  plan?: string;
+  error?: string;
+  demo: boolean;
+  last4?: string | null;
+  testedAt?: string;
+}
+
+export interface ConnectionResponse {
+  connection: PublicConnection;
+}
+
+export interface ActorsResponse {
+  actorConfig: Record<string, { actor?: string; enabled?: boolean }>;
+}
+
+export interface LibraryResponse {
+  contributorOptIn: boolean;
+  library: LibrarySummary;
+}

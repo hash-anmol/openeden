@@ -1281,3 +1281,33 @@ table.tbl td { border-bottom-color: var(--line); }
   color: #f87171; background: rgba(239, 68, 68, .1); border: 1px solid rgba(239, 68, 68, .25);
   border-radius: 9px; padding: 9px 11px; font-size: 12.5px;
 }
+
+/* ---------- LUK-41 scraping console additions (append-only) ---------- */
+.runs-scroll { overflow-x: auto; }
+.runs-scroll .runs-table { min-width: 980px; }
+.runs-table tbody tr:focus-visible { outline: 1px solid rgba(139, 182, 238, .55); outline-offset: -1px; }
+.run-pill.queued { background: rgba(255, 255, 255, .06); color: #b7bcc5; border-color: rgba(255, 255, 255, .12); }
+.rd-spin { animation: spin 1s linear infinite; }
+.rd-meta { display: flex; flex-wrap: wrap; gap: 5px 16px; font-size: 11.5px; color: rgba(255, 255, 255, .42); margin: 8px 2px 2px; }
+.rd-meta b { color: rgba(255, 255, 255, .76); font-weight: 550; }
+.rd-log { overflow-y: auto; overflow-x: hidden; }
+.rd-log .err { color: #f3b3ac; }
+.step-dot { width: 24px; height: 24px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: rgba(255, 255, 255, .05); color: rgba(255, 255, 255, .42); }
+.step-dot.done { color: #8fe2b8; background: rgba(78, 213, 139, .1); }
+.step-dot.running { color: #b6d1f6; background: rgba(139, 182, 238, .12); }
+.step-dot.failed { color: #f3b3ac; background: rgba(226, 110, 100, .12); }
+.rd-step-row .right { white-space: nowrap; }
+.stepper .cap-number {
+  width: 52px; height: 100%; background: transparent; border: none; outline: none;
+  color: #f0f2f4; text-align: center; font-size: 13.5px; font-weight: 650; padding: 0;
+  -moz-appearance: textfield; appearance: textfield;
+}
+.stepper .cap-number::-webkit-outer-spin-button, .stepper .cap-number::-webkit-inner-spin-button {
+  -webkit-appearance: none; margin: 0;
+}
+.sp-row b { text-align: right; overflow-wrap: anywhere; }
+.toggle:disabled { opacity: .55; cursor: default; }
+@media (max-width: 1100px) {
+  .scrape-bottom { grid-template-columns: 1fr; }
+}
+

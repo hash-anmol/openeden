@@ -1,0 +1,324 @@
+import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { pool } from "@/lib/db";
+import { budgetWindow, roundUsd, withinBudget } from "@/lib/scraping/budget-math";
+import { DEFAULT_BUDGET_CAP_USD } from "@/lib/scraping/constants";
+import { BudgetCapError } from "./errors";
+
+export interface BudgetStatus {
+  capUsd: number;
+  usedUsd: number;
+  remainingUsd: number;
+  periodStart: string;
+  periodEnd: string;
+}
+
+export interface ReserveBudgetInput {
+  workspaceId: string;
+  runId: string;
+  connectionId?: string | null;
+  amountUsd: number;
+  capUsd?: number;
+  now?: Date;
+}
+
+export interface ReserveBudgetResult {
+  created: boolean;
+  eventId: string;
+  idempotencyKey: string;
+  amountUsd: number;
+  capUsd: number;
+  usedUsd: number;
+  remainingUsd: number;
+}
+
+export interface SettleBudgetInput {
+  workspaceId: string;
+  runId: string;
+  observedUsd: number;
+  reservedUsd?: number;
+  now?: Date;
+}
+
+export interface SettleBudgetResult {
+  created: boolean;
+  eventId: string;
+  settledUsd: number;
+  releasedUsd: number;
+}
+
+export interface ReleaseBudgetResult {
+  released: boolean;
+  amountUsd: number;
+  reason?: "no-hold" | "settled" | "already-released";
+}
+
+function budgetLockKey(workspaceId: string): string {
+  return `budget:${workspaceId}`;
+}
+
+async function lockBudget(client: PoolClient, workspaceId: string): Promise<void> {
+  await client.query("select pg_advisory_xact_lock(hashtext($1))", [budgetLockKey(workspaceId)]);
+}
+
+async function resolveCapUsd(
+  client: PoolClient,
+  workspaceId: string,
+  explicitCap?: number,
+): Promise<number> {
+  if (typeof explicitCap === "number" && Number.isFinite(explicitCap)) return explicitCap;
+  const conn = await client.query(
+    "select budget_cap_usd from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+    [workspaceId],
+  );
+  if (conn.rows[0]?.budget_cap_usd !== undefined && conn.rows[0]?.budget_cap_usd !== null) {
+    const parsed = Number(conn.rows[0].budget_cap_usd);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const settings = await client.query(
+    "select budget_cap_usd from workspace_settings where workspace_id = $1 limit 1",
+    [workspaceId],
+  );
+  if (settings.rows[0]?.budget_cap_usd !== undefined && settings.rows[0]?.budget_cap_usd !== null) {
+    const parsed = Number(settings.rows[0].budget_cap_usd);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return DEFAULT_BUDGET_CAP_USD;
+}
+
+async function sumUsageInPeriod(
+  client: PoolClient,
+  workspaceId: string,
+  now: Date,
+): Promise<number> {
+  const { start, end } = budgetWindow(now);
+  const res = await client.query(
+    `select coalesce(sum(amount_usd), 0)::text as total
+       from usage_events
+      where workspace_id = $1 and created_at >= $2 and created_at < $3`,
+    [workspaceId, start.toISOString(), end.toISOString()],
+  );
+  return Number(res.rows[0]?.total ?? 0);
+}
+
+export async function getBudgetStatus(
+  workspaceId: string,
+  opts?: { now?: Date; capUsd?: number },
+): Promise<BudgetStatus> {
+  const now = opts?.now ?? new Date();
+  const { start, end } = budgetWindow(now);
+  const client = await pool.connect();
+  try {
+    const capUsd = await resolveCapUsd(client, workspaceId, opts?.capUsd);
+    const usedUsd = await sumUsageInPeriod(client, workspaceId, now);
+    return {
+      capUsd,
+      usedUsd: roundUsd(usedUsd, 6),
+      remainingUsd: roundUsd(Math.max(0, capUsd - usedUsd), 6),
+      periodStart: start.toISOString(),
+      periodEnd: end.toISOString(),
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function reserveBudget(input: ReserveBudgetInput): Promise<ReserveBudgetResult> {
+  const amountUsd = roundUsd(input.amountUsd, 6);
+  if (!Number.isFinite(amountUsd) || amountUsd < 0) {
+    throw new Error("Invalid budget reservation amount");
+  }
+  const now = input.now ?? new Date();
+  const holdKey = `run:${input.runId}:hold`;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await lockBudget(client, input.workspaceId);
+
+    const existing = await client.query(
+      "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
+      [holdKey],
+    );
+    if (existing.rows[0]) {
+      const capUsd = await resolveCapUsd(client, input.workspaceId, input.capUsd);
+      const usedUsd = await sumUsageInPeriod(client, input.workspaceId, now);
+      await client.query("commit");
+      return {
+        created: false,
+        eventId: String(existing.rows[0].id),
+        idempotencyKey: holdKey,
+        amountUsd: Number(existing.rows[0].amount_usd),
+        capUsd,
+        usedUsd: roundUsd(usedUsd, 6),
+        remainingUsd: roundUsd(Math.max(0, capUsd - usedUsd), 6),
+      };
+    }
+
+    const capUsd = await resolveCapUsd(client, input.workspaceId, input.capUsd);
+    const currentUsed = await sumUsageInPeriod(client, input.workspaceId, now);
+    if (!withinBudget(currentUsed, amountUsd, capUsd)) {
+      throw new BudgetCapError(roundUsd(currentUsed, 6), capUsd, amountUsd);
+    }
+
+    const eventId = `ue-${randomUUID()}`;
+    await client.query(
+      `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
+       values ($1, $2, $3, 'hold', $4, $5, $6)`,
+      [eventId, input.workspaceId, input.runId, amountUsd.toFixed(6), holdKey, now.toISOString()],
+    );
+    const usedUsd = roundUsd(currentUsed + amountUsd, 6);
+    await client.query("commit");
+    return {
+      created: true,
+      eventId,
+      idempotencyKey: holdKey,
+      amountUsd,
+      capUsd,
+      usedUsd,
+      remainingUsd: roundUsd(Math.max(0, capUsd - usedUsd), 6),
+    };
+  } catch (err) {
+    await client.query("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function settleBudget(input: SettleBudgetInput): Promise<SettleBudgetResult> {
+  const observedUsd = roundUsd(Math.max(0, input.observedUsd), 6);
+  const now = input.now ?? new Date();
+  const settleKey = `run:${input.runId}:settle`;
+  const releaseKey = `run:${input.runId}:release`;
+  const holdKey = `run:${input.runId}:hold`;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await lockBudget(client, input.workspaceId);
+
+    const existingSettle = await client.query(
+      "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
+      [settleKey],
+    );
+    if (existingSettle.rows[0]) {
+      await client.query("commit");
+      return {
+        created: false,
+        eventId: String(existingSettle.rows[0].id),
+        settledUsd: Number(existingSettle.rows[0].amount_usd),
+        releasedUsd: 0,
+      };
+    }
+
+    const holdRow = await client.query(
+      "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
+      [holdKey],
+    );
+    const reservedUsd = roundUsd(
+      Math.max(0, holdRow.rows[0] ? Number(holdRow.rows[0].amount_usd) : input.reservedUsd ?? 0),
+      6,
+    );
+
+    if (reservedUsd > 0) {
+      await client.query(
+        `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
+         values ($1, $2, $3, 'adjust', $4, $5, $6)
+         on conflict (idempotency_key) do nothing`,
+        [
+          `ue-${randomUUID()}`,
+          input.workspaceId,
+          input.runId,
+          (-reservedUsd).toFixed(6),
+          releaseKey,
+          now.toISOString(),
+        ],
+      );
+    }
+
+    const settleId = `ue-${randomUUID()}`;
+    await client.query(
+      `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
+       values ($1, $2, $3, 'settle', $4, $5, $6)
+       on conflict (idempotency_key) do nothing`,
+      [settleId, input.workspaceId, input.runId, observedUsd.toFixed(6), settleKey, now.toISOString()],
+    );
+    const settled = await client.query(
+      "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
+      [settleKey],
+    );
+    await client.query("commit");
+    return {
+      created: true,
+      eventId: String(settled.rows[0]?.id ?? settleId),
+      settledUsd: Number(settled.rows[0]?.amount_usd ?? observedUsd),
+      releasedUsd: reservedUsd,
+    };
+  } catch (err) {
+    await client.query("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function releaseBudgetHold(input: {
+  workspaceId: string;
+  runId: string;
+  now?: Date;
+}): Promise<ReleaseBudgetResult> {
+  const now = input.now ?? new Date();
+  const holdKey = `run:${input.runId}:hold`;
+  const releaseKey = `run:${input.runId}:release`;
+  const settleKey = `run:${input.runId}:settle`;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await lockBudget(client, input.workspaceId);
+
+    const settled = await client.query(
+      "select id from usage_events where idempotency_key = $1 limit 1",
+      [settleKey],
+    );
+    if (settled.rows[0]) {
+      await client.query("commit");
+      return { released: false, amountUsd: 0, reason: "settled" };
+    }
+    const released = await client.query(
+      "select id from usage_events where idempotency_key = $1 limit 1",
+      [releaseKey],
+    );
+    if (released.rows[0]) {
+      await client.query("commit");
+      return { released: false, amountUsd: 0, reason: "already-released" };
+    }
+    const holdRow = await client.query(
+      "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
+      [holdKey],
+    );
+    if (!holdRow.rows[0]) {
+      await client.query("commit");
+      return { released: false, amountUsd: 0, reason: "no-hold" };
+    }
+    const reservedUsd = roundUsd(Math.max(0, Number(holdRow.rows[0].amount_usd)), 6);
+    await client.query(
+      `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
+       values ($1, $2, $3, 'adjust', $4, $5, $6)
+       on conflict (idempotency_key) do nothing`,
+      [
+        `ue-${randomUUID()}`,
+        input.workspaceId,
+        input.runId,
+        (-reservedUsd).toFixed(6),
+        releaseKey,
+        now.toISOString(),
+      ],
+    );
+    await client.query("commit");
+    return { released: true, amountUsd: reservedUsd };
+  } catch (err) {
+    await client.query("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
