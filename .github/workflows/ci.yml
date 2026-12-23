@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_DB: openeden
+          POSTGRES_USER: openeden
+          POSTGRES_PASSWORD: openeden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U openeden -d openeden"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://openeden:openeden@localhost:5432/openeden
+      POSTGRES_DB: openeden
+      POSTGRES_USER: openeden
+      POSTGRES_PASSWORD: openeden
+      OPENEDEN_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      BETTER_AUTH_SECRET: ci-better-auth-secret-not-for-production
+      SETUP_TOKEN: ci-setup-token-not-for-production
+      APP_URL: http://localhost:3000
+      OPENEDEN_INSTANCE_ID: oe-ci
+      OPENEDEN_DEMO_MODE: "1"
+      SEED_DEMO: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply database migrations
+        run: node scripts/migrate.mjs
+
+      - name: Seed demo workspace
+        run: pnpm db:seed
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test -- --no-file-parallelism
+
+      - name: Build
+        run: pnpm build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    needs: verify
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Compose file
+        run: docker compose config -q
+        env:
+          POSTGRES_PASSWORD: ci-postgres-password
+          OPENEDEN_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          BETTER_AUTH_SECRET: ci-better-auth-secret-not-for-production
+          SETUP_TOKEN: ci-setup-token-not-for-production
+          OPENEDEN_INSTANCE_ID: oe-ci
+
+      - name: Build Docker image
+        run: docker build -t openeden:ci .
