@@ -1,162 +1,427 @@
 import { PLATFORMS } from "./registry";
 import {
-  buildMediaList,
+  buildPostMedia,
+  cleanHandle,
+  collectMedia,
   emptyMetrics,
   firstBoolean,
-  firstNumber,
+  firstCount,
+  firstDate,
   firstString,
   handleFromTarget,
+  hasAnyMetric,
   normalizeKind,
-  parseDateValue,
   pickValue,
-  profileUrlFor,
   rec,
-  stripAt,
 } from "./common";
-import type { AdapterContext, NormalizedDatasetItem, PlatformAdapter } from "./types";
+import type {
+  AdapterContext,
+  NormalizedDatasetItem,
+  NormalizedPost,
+  PlatformAdapter,
+} from "./types";
+import type { UnknownRecord } from "./common";
 
 const metadata = PLATFORMS.linkedin;
+const ACTOR_PRIMARY = metadata.actor;
+const ACTOR_FALLBACK = metadata.fallback;
 
-function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): NormalizedDatasetItem | null {
-  const warnings: string[] = [];
-  const author = rec(raw.author) ?? rec(raw.creator) ?? rec(raw.profile) ?? rec(raw.account) ?? {};
-  const engagement = rec(raw.engagement) ?? rec(raw.metrics) ?? {};
+function cleanUrl(value?: string): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
 
-  const id = firstString(
+function normalizeLinkedInId(raw: UnknownRecord): string | null {
+  const candidate = firstString(
     raw.id,
-    raw.urn,
     raw.activityId,
+    raw.activity_id,
     raw.postId,
+    raw.post_id,
     raw.shareUrn,
     raw.socialActivityUrn,
     raw.entityUrn,
+    raw.urn,
   );
+  if (!candidate) return null;
+  const urn = candidate.match(/urn:li:(?:activity|share|ugcPost|article|update):(\d+)/i);
+  if (urn) return urn[1];
+  const prefixed = candidate.match(/^(?:activity[-_:])?(\d{10,})$/i);
+  if (prefixed) return prefixed[1];
+  return candidate;
+}
+
+function postedAtFor(raw: UnknownRecord, asOf: Date): string | null {
+  for (const key of ["postedAt", "publishedAt", "createdAt", "posted_at", "created_at"]) {
+    const nested = rec(raw[key]);
+    if (!nested) continue;
+    const parsed = firstDate(
+      nested,
+      ["date", "timestamp", "postedAgoText", "postedAgoShort", "postedAgo", "time", "iso"],
+      asOf,
+    );
+    if (parsed) return parsed;
+  }
+  return firstDate(
+    raw,
+    [
+      "postedAt",
+      "postedAtISO",
+      "postedAtIso",
+      "publishedAt",
+      "publishedAtISO",
+      "publishedAtIso",
+      "createdAt",
+      "date",
+      "timestamp",
+      "time",
+      "postedDate",
+      "publishDate",
+      "posted_at",
+      "created_at",
+    ],
+    asOf,
+  );
+}
+
+function sumReactionCounts(value: unknown): number | null {
+  if (!Array.isArray(value)) return null;
+  let total = 0;
+  let found = false;
+  for (const item of value) {
+    const r = rec(item);
+    if (!r) continue;
+    const count = firstCount(r.count, r.value, r.total);
+    if (count !== null) {
+      total += count;
+      found = true;
+    }
+  }
+  return found ? total : null;
+}
+
+function detectKind(raw: UnknownRecord): NormalizedPost["kind"] {
+  const base = normalizeKind(raw, "linkedin");
+  if (base !== "post") return base;
+  const typeLower = (firstString(raw.type, raw.postType, raw.post_type, raw.kind) ?? "").toLowerCase();
+  const isQuote =
+    typeLower.includes("quote") ||
+    firstBoolean(raw.isQuote, raw.is_quote) ||
+    Boolean(
+      firstString(
+        raw.quotedPostId,
+        raw.quoted_post_id,
+        raw.quotedPost,
+        raw.quoted_post,
+        raw.quotedTweetId,
+      ),
+    );
+  if (isQuote) return "quote";
+  const repostedBy = rec(raw.repostedBy) ?? rec(raw.reposted_by);
+  const repostObj = rec(raw.repost);
+  const isRepost =
+    typeLower.includes("repost") ||
+    typeLower.includes("reshare") ||
+    firstBoolean(raw.isRepost, raw.is_repost, raw.isReposted, raw.is_reposted) ||
+    Boolean(firstString(raw.repostId, raw.repost_id)) ||
+    Boolean(repostedBy && Object.keys(repostedBy).length > 0) ||
+    Boolean(repostObj && Object.keys(repostObj).length > 0);
+  if (isRepost) return "repost";
+  const isReply =
+    typeLower.includes("reply") ||
+    firstBoolean(raw.isReply, raw.is_reply) ||
+    Boolean(firstString(raw.replyTo, raw.reply_to, raw.replyToPostId, raw.parentPostId));
+  if (isReply) return "reply";
+  return "post";
+}
+
+function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): NormalizedDatasetItem | null {
+  const warnings: string[] = [];
+  const asOf = context.asOf ?? new Date();
+  const author =
+    rec(raw.author) ??
+    rec(raw.creator) ??
+    rec(raw.profile) ??
+    rec(raw.account) ??
+    rec(raw.user) ??
+    {};
+  const engagement = rec(raw.engagement) ?? rec(raw.metrics) ?? {};
+
+  const id = normalizeLinkedInId(raw);
   if (!id) return null;
 
-  const handleRaw =
-    firstString(
-      raw.authorPublicIdentifier,
-      raw.authorUsername,
-      raw.authorHandle,
-      author.publicIdentifier,
-      author.username,
-      author.handle,
-      raw.profileUsername,
-      raw.handle,
-      raw.username,
-    ) ?? "";
-  const handle = stripAt(handleRaw);
-  if (!handle) warnings.push("LinkedIn item missing author handle");
+  const profileUrlCandidate = firstString(
+    raw.authorProfileUrl,
+    raw.author_profile_url,
+    raw.profileUrl,
+    author.linkedinUrl,
+    author.linkedin_url,
+    author.profileUrl,
+    author.url,
+    raw.authorUrl,
+  );
+  const isCompany =
+    (firstString(author.type, author.kind, raw.authorType) ?? "").toLowerCase() === "company" ||
+    Boolean(profileUrlCandidate && /\/company\//i.test(profileUrlCandidate));
+
+  let handleRaw = firstString(
+    raw.authorPublicIdentifier,
+    raw.author_public_identifier,
+    raw.authorUsername,
+    raw.author_username,
+    raw.authorHandle,
+    raw.author_handle,
+    raw.profileUsername,
+    raw.profile_username,
+    raw.handle,
+    raw.username,
+    raw.ownerUsername,
+    author.publicIdentifier,
+    author.public_identifier,
+    author.username,
+    author.handle,
+    author.universalName,
+    author.universal_name,
+  );
+  if (!handleRaw && profileUrlCandidate) {
+    handleRaw = handleFromTarget(profileUrlCandidate, "linkedin");
+  }
+  const handle = handleRaw ? cleanHandle(handleRaw) : "";
+  if (!handle) warnings.push(`LinkedIn item ${id} missing author handle`);
 
   const name =
-    firstString(raw.authorName, author.name, raw.actorName, raw.name, raw.profileName, handle) ?? handle;
+    firstString(
+      raw.authorName,
+      raw.author_name,
+      author.name,
+      raw.actorName,
+      raw.profileName,
+      raw.name,
+      handle,
+    ) ?? handle;
+
   const text =
     firstString(
-      raw.text,
       raw.content,
+      raw.text,
       raw.commentary,
       raw.caption,
       raw.description,
       raw.contentText,
       raw.message,
     ) ?? "";
-  const postedAt = parseDateValue(
-    pickValue(raw, [
-      "postedAt",
-      "postedAtISO",
-      "publishedAt",
-      "publishedAtISO",
-      "createdAt",
-      "date",
-      "timestamp",
-      "time",
-    ]),
-    context.asOf,
-  );
+  if (text.trim() === "") warnings.push(`LinkedIn item ${id} has empty text`);
+
+  const postedAt = postedAtFor(raw, asOf);
   if (!postedAt) {
     warnings.push(`LinkedIn item ${id} has no parseable timestamp`);
     return null;
   }
-  if (!text.trim()) warnings.push(`LinkedIn item ${id} has empty text`);
+
+  const article = rec(raw.article);
+  const document = rec(raw.document);
+  const videoCandidate = raw.postVideo ?? raw.video;
+  const mediaItems = collectMedia(
+    [
+      raw.postImages,
+      raw.images,
+      raw.media,
+      raw.attachments,
+      raw.contentMedia,
+      article?.image,
+      article?.thumbnail,
+      document?.coverPages,
+      document?.thumbnail,
+      typeof videoCandidate === "string"
+        ? { type: "video", videoUrl: videoCandidate, thumbnailUrl: raw.thumbnailUrl }
+        : videoCandidate,
+      raw.videoUrl
+        ? { type: "video", videoUrl: raw.videoUrl, thumbnailUrl: raw.thumbnailUrl }
+        : undefined,
+    ],
+    "image",
+  );
+  const media = buildPostMedia(mediaItems);
 
   const metrics = emptyMetrics();
-  metrics.likes = firstNumber(
-    pickValue(raw, ["likes", "likeCount", "reactions", "reactionsCount", "reactions_count", "numLikes"]),
-    pickValue(engagement, ["likes", "reactions", "reactionsCount"]),
+  const reactionSum = sumReactionCounts(pickValue(engagement, ["reactions"]) ?? raw.reactions);
+  metrics.views = firstCount(
+    pickValue(raw, [
+      "views",
+      "viewCount",
+      "viewsCount",
+      "impressions",
+      "impressionsCount",
+      "impressionCount",
+    ]),
+    pickValue(engagement, ["views", "impressions", "impressionCount"]),
   );
-  metrics.comments = firstNumber(
-    pickValue(raw, ["comments", "commentCount", "commentsCount", "comments_count", "numComments"]),
-    pickValue(engagement, ["comments", "commentsCount"]),
+  metrics.likes = firstCount(
+    pickValue(raw, [
+      "likes",
+      "likeCount",
+      "likesCount",
+      "reactionCount",
+      "reactionsCount",
+      "numLikes",
+    ]),
+    pickValue(engagement, [
+      "likes",
+      "likeCount",
+      "likesCount",
+      "reactionCount",
+      "reactionsCount",
+      "numLikes",
+    ]),
+    reactionSum,
+  );
+  metrics.comments = firstCount(
+    pickValue(raw, [
+      "comments",
+      "commentCount",
+      "commentsCount",
+      "numComments",
+      "num_comments",
+    ]),
+    pickValue(engagement, ["comments", "commentCount", "commentsCount", "numComments"]),
   );
   metrics.replies = metrics.comments;
-  metrics.reposts = firstNumber(
-    pickValue(raw, ["reposts", "repostCount", "shares", "sharesCount", "reshareCount"]),
-    pickValue(engagement, ["reposts", "shares", "sharesCount"]),
+  metrics.shares = firstCount(
+    pickValue(raw, [
+      "shares",
+      "shareCount",
+      "sharesCount",
+      "reposts",
+      "repostCount",
+      "reshareCount",
+      "numShares",
+    ]),
+    pickValue(engagement, [
+      "shares",
+      "shareCount",
+      "sharesCount",
+      "reposts",
+      "repostCount",
+      "reshareCount",
+    ]),
   );
-  metrics.shares = metrics.reposts;
-  metrics.views = firstNumber(
-    pickValue(raw, ["views", "viewCount", "impressions", "impressionsCount"]),
-    pickValue(engagement, ["views", "impressions"]),
-  );
+  metrics.reposts = metrics.shares;
+  if (!hasAnyMetric(metrics)) warnings.push(`LinkedIn item ${id} has no engagement metrics`);
 
-  const mediaItems = buildMediaList(
-    pickValue(raw, ["media", "images", "attachments"]) ??
-      pickValue(raw, ["mediaInfo", "contentMedia"]),
+  const rawUrl = firstString(
+    raw.linkedinUrl,
+    raw.linkedin_url,
+    raw.url,
+    raw.postUrl,
+    raw.post_url,
+    raw.link,
+    raw.permalink,
+    pickValue(raw, ["socialContent.shareUrl"]),
   );
   const url =
-    firstString(raw.url, raw.postUrl, raw.link, raw.permalink) ??
-    `https://www.linkedin.com/feed/update/${encodeURIComponent(id)}/`;
-  const profileUrl =
-    firstString(raw.authorProfileUrl, author.profileUrl, author.url) ?? profileUrlFor("linkedin", handle);
-  const followerCount = firstNumber(
+    cleanUrl(rawUrl) ??
+    (/^\d+$/.test(id)
+      ? `https://www.linkedin.com/feed/update/urn:li:activity:${id}/`
+      : `https://www.linkedin.com/feed/update/${encodeURIComponent(id)}/`);
+
+  const avatarUrl = firstString(
+    pickValue(author, [
+      "avatar.url",
+      "avatarUrl",
+      "profilePicture.url",
+      "profilePictureUrl",
+      "profile_pic_url",
+      "profileImageUrl",
+      "image",
+      "pictureUrl",
+    ]),
+    typeof author.avatar === "string" ? author.avatar : undefined,
+    raw.authorAvatar,
+    raw.authorAvatarUrl,
+  );
+  const followers = firstCount(
     raw.authorFollowers,
+    raw.author_followers,
+    raw.followers,
     author.followers,
     author.followersCount,
     author.followerCount,
+    author.followers_count,
+    author.follower_count,
   );
-  const avatarUrl = firstString(
-    author.avatar,
-    author.avatarUrl,
-    author.profilePicture,
-    author.profilePictureUrl,
-    author.image,
-    raw.authorAvatar,
+  const profileUrl = handle
+    ? `https://www.linkedin.com/${isCompany ? "company" : "in"}/${handle}/`
+    : (cleanUrl(profileUrlCandidate) ?? null);
+  const verified = firstBoolean(
+    author.verified,
+    author.isVerified,
+    author.is_verified,
+    raw.authorVerified,
+    author.premium,
   );
 
   return {
     creator: {
       handle,
       name,
-      bio: firstString(author.headline, author.bio, author.description, raw.authorHeadline, raw.authorBio) ?? "",
+      bio:
+        firstString(
+          author.info,
+          author.headline,
+          author.bio,
+          author.description,
+          raw.authorHeadline,
+          raw.author_headline,
+          raw.authorBio,
+        ) ?? "",
       avatarUrl: avatarUrl ?? null,
-      followers: followerCount,
+      followers,
       profileUrl,
-      location: firstString(author.location, raw.authorLocation),
+      location: firstString(author.location, raw.authorLocation) ?? null,
+      verified,
     },
     account: {
       platform: "linkedin",
       handle,
-      platformUserId: firstString(author.id, author.urn, raw.authorId, author.publicIdentifier) ?? handle,
+      platformUserId:
+        firstString(
+          author.id,
+          author.urn,
+          raw.authorId,
+          author.publicIdentifier,
+          author.public_identifier,
+          author.universalName,
+        ) ?? handle,
       profileUrl,
-      followers: followerCount,
-      verified: firstBoolean(author.verified, raw.authorVerified),
+      followers,
+      verified,
       raw: Object.keys(author).length ? author : undefined,
     },
     post: {
       platform: "linkedin",
       platformPostId: id,
       url,
-      kind: normalizeKind(raw, "linkedin"),
+      kind: detectKind(raw),
       text,
-      media: mediaItems.length ? { type: "image", src: mediaItems[0].src, items: mediaItems } : null,
+      media,
       postedAt,
       views: metrics.views,
       likes: metrics.likes,
-      replies: metrics.comments,
+      replies: metrics.replies,
       comments: metrics.comments,
       reposts: metrics.reposts,
+      quotes: metrics.quotes,
+      bookmarks: metrics.bookmarks,
       shares: metrics.shares,
-      language: firstString(raw.language),
+      saves: metrics.saves,
+      language: firstString(raw.language, raw.lang) ?? null,
       raw,
     },
     metrics,
@@ -164,34 +429,58 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   };
 }
 
+function targetUrl(target: string): string {
+  const raw = (target ?? "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const handle = cleanHandle(raw);
+  return handle ? `https://www.linkedin.com/in/${handle}/` : "";
+}
+
 export const linkedinAdapter: PlatformAdapter = {
   platform: "linkedin",
   metadata,
   actors: {
     primary: {
-      slug: metadata.actor,
+      slug: ACTOR_PRIMARY,
       label: "Recommended",
       priceNote: metadata.note,
       price: metadata.price,
       unit: metadata.unit,
+      costNotes: [
+        "Empty profile or company pages are billed $0.001 each; no rows are fabricated.",
+        "Reaction and comment rows cost $0.002 each and are disabled in buildInput by default.",
+      ],
     },
     fallback: {
-      slug: metadata.fallback,
+      slug: ACTOR_FALLBACK,
       label: "Fallback",
-      priceNote: "Same normalized fields; switch if the primary is rate-limited or you prefer it.",
-      price: "—",
+      priceNote: "Pay per result (~$2.00/1,000 posts); switch if the primary is rate-limited or you prefer this actor.",
+      price: "$2.00",
       unit: metadata.unit,
     },
   },
   buildInput(targets, maxItems, since, actor) {
-    const profileUrls = targets
-      .map((t) => (t.startsWith("http") ? t : `https://www.linkedin.com/in/${stripAt(handleFromTarget(t, "linkedin"))}/`))
-      .filter(Boolean);
+    const urls = Array.from(new Set(targets.map(targetUrl).filter(Boolean)));
+    const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
+    if (actor === ACTOR_FALLBACK) {
+      return {
+        urls,
+        limitPerSource: perTarget,
+        deepScrape: true,
+        rawData: false,
+        fetchDocumentDetails: false,
+        ...(since ? { scrapeUntil: since.toISOString() } : {}),
+      };
+    }
     return {
-      actor: actor ?? metadata.actor,
-      profileUrls,
-      maxItems,
-      ...(since ? { postedLimit: "date", newerThan: since.toISOString() } : {}),
+      targetUrls: urls,
+      maxPosts: perTarget,
+      scrapeReactions: false,
+      scrapeComments: false,
+      includeQuotePosts: true,
+      includeReposts: true,
+      ...(since ? { postedLimitDate: since.toISOString() } : {}),
     };
   },
   normalizeDatasetItem: normalizeItem,

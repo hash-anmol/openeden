@@ -1,150 +1,306 @@
 import { PLATFORMS } from "./registry";
 import {
+  cleanHandle,
   emptyMetrics,
-  firstNumber,
+  firstBoolean,
+  firstCount,
+  firstDate,
   firstString,
   handleFromTarget,
+  hasAnyMetric,
   normalizeKind,
-  parseDateValue,
+  pick,
   pickValue,
   profileUrlFor,
   rec,
-  stripAt,
 } from "./common";
 import type { AdapterContext, NormalizedDatasetItem, PlatformAdapter } from "./types";
 
 const metadata = PLATFORMS.youtube;
+const ACTOR_PRIMARY = metadata.actor;
+const ACTOR_FALLBACK = metadata.fallback;
+
+function youtubeHandle(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return cleanHandle(handleFromTarget(raw, "youtube"));
+  return cleanHandle(raw);
+}
 
 function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): NormalizedDatasetItem | null {
   const warnings: string[] = [];
-  const channel = rec(raw.channel) ?? rec(raw.author) ?? rec(raw.creator) ?? {};
+  const asOf = context.asOf ?? new Date();
+  const channel =
+    rec(raw.channel) ??
+    rec(raw.author) ??
+    rec(raw.creator) ??
+    rec(raw.account) ??
+    {};
+  const about =
+    rec(raw.aboutChannelInfo) ??
+    rec(raw.about_channel_info) ??
+    rec(raw.channelInfo) ??
+    rec(raw.channel_info) ??
+    {};
 
-  const id = firstString(raw.id, raw.videoId, raw.video_id, raw.shortId, raw.youtubeId);
+  const id = firstString(raw.id, raw.videoId, raw.video_id, raw.shortId, raw.youtubeId, raw.videoID);
   if (!id) return null;
 
-  const channelHandleRaw =
-    firstString(
-      raw.channelHandle,
-      raw.channelUsername,
-      raw.handle,
-      channel.handle,
-      channel.username,
-      channel.channelHandle,
-    ) ??
-    (() => {
-      const channelUrl = firstString(raw.channelUrl, channel.url, raw.authorUrl);
-      return channelUrl ? handleFromTarget(channelUrl, "youtube").replace(/^@/, "") : "";
-    })();
-  const handle = stripAt(channelHandleRaw);
-  if (!handle) warnings.push("YouTube item missing channel handle");
+  const directHandle = firstString(
+    raw.channelUsername,
+    raw.channel_username,
+    raw.channelHandle,
+    raw.channel_handle,
+    raw.handle,
+    raw.username,
+    channel.username,
+    channel.handle,
+    channel.channelUsername,
+    channel.channel_username,
+    about.channelUsername,
+    about.channel_username,
+    about.handle,
+  );
+  let handle = directHandle ? youtubeHandle(directHandle) : "";
+  if (!handle) {
+    const urlCandidate = firstString(
+      raw.input,
+      raw.fromYTUrl,
+      raw.from_yt_url,
+      raw.channelUrl,
+      raw.channel_url,
+      about.inputChannelUrl,
+      about.channelUrl,
+      about.channel_url,
+      channel.url,
+      channel.channelUrl,
+    );
+    if (urlCandidate) handle = youtubeHandle(urlCandidate);
+  }
+  if (!handle) warnings.push(`YouTube item ${id} missing channel handle`);
 
   const name =
     firstString(
       raw.channelName,
+      raw.channel_name,
       channel.name,
+      about.channelName,
+      about.channel_name,
       raw.authorName,
       raw.channelTitle,
-      raw.creatorName,
+      channel.title,
       handle,
     ) ?? handle;
-  const title = firstString(raw.title, raw.name, raw.text, raw.videoTitle) ?? "";
-  const description = firstString(raw.description, raw.desc, raw.text) ?? "";
-  if (!title && !description) warnings.push(`YouTube item ${id} has empty title/description`);
-  const text = [title, raw.description ? description : ""].filter(Boolean).join("\n\n") || description;
 
-  const postedAt = parseDateValue(
-    pickValue(raw, [
+  const title = firstString(raw.title, raw.videoTitle, raw.name) ?? "";
+  const description = firstString(
+    raw.description,
+    raw.desc,
+    raw.videoDescription,
+    raw.text,
+  ) ?? "";
+  const text = title && description ? `${title}\n\n${description}` : title || description;
+  if (!title && !description) warnings.push(`YouTube item ${id} has empty title/description`);
+
+  const postedAt = firstDate(
+    raw,
+    [
+      "publishDate",
+      "publish_date",
       "publishedAt",
-      "publishedAtISO",
-      "publishedTime",
+      "published_at",
       "uploadDate",
-      "publishedDate",
+      "upload_date",
       "date",
-      "createdAt",
-    ]) ?? raw.publishedTimeText,
-    context.asOf,
+      "publishedTimeText",
+      "publishedTime",
+      "dateText",
+      "dateApprox",
+      "publishedAtISO",
+      "publishDateISO",
+    ],
+    asOf,
   );
   if (!postedAt) {
     warnings.push(`YouTube item ${id} has no parseable timestamp`);
     return null;
   }
 
-  const videoUrl =
-    firstString(raw.videoUrl, raw.url, raw.link, raw.watchUrl) ??
+  const url =
+    firstString(raw.videoUrl, raw.video_url, raw.url, raw.link, raw.watchUrl, raw.embedUrl) ??
     `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+  const typeRaw = (firstString(raw.type, raw.videoType, raw.video_type) ?? "").toLowerCase();
+  const isShort =
+    typeRaw.includes("shorts") ||
+    /\/shorts\//i.test(url) ||
+    firstBoolean(raw.isShort, raw.is_short) ||
+    /#shorts\b/i.test(title);
+  const kind = isShort ? "reel" : normalizeKind(raw, "youtube");
+
   const thumbnailUrl = firstString(
     raw.thumbnailUrl,
+    raw.thumbnail_url,
     raw.thumbnail,
     raw.thumb,
     raw.thumbnailHd,
-    pickValue(raw, ["thumbnails.0.url"]),
+    raw.thumbnail_hd,
+    pick(raw, "thumbnails.0.url"),
+    pick(raw, "thumbnail.url"),
   );
-  const isShort = title.toLowerCase().includes("#shorts") || videoUrl.includes("/shorts/") || raw.isShort === true;
+  const mediaSrc = thumbnailUrl ?? url;
+  const media = {
+    type: "video" as const,
+    src: mediaSrc,
+    url,
+    thumbnailUrl: thumbnailUrl ?? null,
+    items: [
+      {
+        type: "video" as const,
+        src: mediaSrc,
+        url,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      },
+    ],
+  };
 
+  const latest = rec(raw.latestMetadata) ?? rec(raw.latest_metadata) ?? {};
   const metrics = emptyMetrics();
-  metrics.views = firstNumber(
-    pickValue(raw, ["viewCount", "views", "viewsCount", "view_count", "playCount"]),
+  metrics.views = firstCount(
+    pickValue(raw, [
+      "viewCount",
+      "views",
+      "viewsCount",
+      "view_count",
+      "playCount",
+      "play_count",
+    ]),
+    pickValue(latest, ["views", "viewCount", "view_count"]),
+    pickValue(raw, ["stats.views", "statistics.viewCount"]),
   );
-  metrics.likes = firstNumber(
-    pickValue(raw, ["likes", "likeCount", "likesCount", "like_count"]),
+  metrics.likes = firstCount(
+    pickValue(raw, ["likes", "likeCount", "like_count", "likesCount", "likes_count"]),
+    pickValue(latest, ["likes", "likeCount", "like_count"]),
+    pickValue(raw, ["stats.likes"]),
   );
-  metrics.comments = firstNumber(
-    pickValue(raw, ["comments", "commentCount", "commentsCount", "comment_count"]),
+  metrics.comments = firstCount(
+    pickValue(raw, [
+      "comments",
+      "commentCount",
+      "commentsCount",
+      "comment_count",
+      "comments_count",
+    ]),
+    pickValue(latest, ["comments", "commentsCount", "comment_count"]),
   );
   metrics.replies = metrics.comments;
-  metrics.shares = firstNumber(pickValue(raw, ["shares", "shareCount"]));
-
-  const followerCount = firstNumber(
-    raw.channelSubscribers,
-    raw.subscribers,
-    channel.subscribers,
-    channel.subscriberCount,
-    raw.subscriberCount,
+  metrics.shares = firstCount(
+    pickValue(raw, ["shares", "shareCount", "sharesCount", "shares_count"]),
   );
+  if (!hasAnyMetric(metrics)) warnings.push(`YouTube item ${id} has no engagement metrics`);
+
   const avatarUrl = firstString(
     raw.channelAvatar,
     raw.channelAvatarUrl,
+    raw.channel_avatar,
+    raw.channelThumbnail,
     channel.avatar,
     channel.avatarUrl,
     channel.thumbnail,
+    about.avatar,
+    about.channelAvatar,
+    about.channel_avatar,
+    about.channelAvatarUrl,
+    about.thumbnailUrl,
+    about.thumbnail,
+    pickValue(about, ["avatar.url"]),
   );
-  const profileUrl = firstString(raw.channelUrl, channel.url, raw.authorUrl) ?? profileUrlFor("youtube", handle);
-
-  const kind = normalizeKind(raw, "youtube");
+  const followers = firstCount(
+    raw.numberOfSubscribers,
+    raw.number_of_subscribers,
+    raw.channelSubscribers,
+    raw.subscribers,
+    raw.subscriberCount,
+    about.numberOfSubscribers,
+    about.number_of_subscribers,
+    about.subscriberCount,
+    about.subscribers,
+    channel.subscribers,
+    channel.subscriberCount,
+    channel.numberOfSubscribers,
+  );
+  const profileUrl =
+    firstString(
+      raw.channelUrl,
+      raw.channel_url,
+      about.channelUrl,
+      about.channel_url,
+      channel.url,
+      channel.channelUrl,
+    ) ?? (handle ? profileUrlFor("youtube", handle) : null);
+  const badges = channel.badges;
+  const badgeVerified =
+    Array.isArray(badges) &&
+    badges.some((badge) => typeof badge === "string" && /verified/i.test(badge));
+  const verified =
+    badgeVerified ||
+    firstBoolean(
+      about.isChannelVerified,
+      about.is_channel_verified,
+      raw.isChannelVerified,
+      raw.channelVerified,
+      channel.verified,
+      channel.isVerified,
+      channel.is_verified,
+    );
 
   return {
     creator: {
       handle,
       name,
-      bio: firstString(channel.description, raw.channelDescription, channel.bio) ?? "",
+      bio:
+        firstString(
+          about.channelDescription,
+          about.channel_description,
+          about.description,
+          raw.channelDescription,
+          raw.channel_description,
+          channel.description,
+          channel.bio,
+        ) ?? "",
       avatarUrl: avatarUrl ?? null,
-      followers: followerCount,
+      followers,
       profileUrl,
+      verified,
     },
     account: {
       platform: "youtube",
       handle,
-      platformUserId: firstString(channel.id, raw.channelId, handle) ?? handle,
+      platformUserId:
+        firstString(channel.id, raw.channelId, raw.channel_id, about.channelId, about.channel_id) ??
+        handle,
       profileUrl,
-      followers: followerCount,
+      followers,
+      verified,
       raw: Object.keys(channel).length ? channel : undefined,
     },
     post: {
       platform: "youtube",
       platformPostId: id,
-      url: videoUrl,
-      kind: kind === "reel" ? "reel" : "post",
+      url,
+      kind,
       text,
-      media: thumbnailUrl
-        ? { type: "video", src: thumbnailUrl, url: videoUrl, duration: firstString(raw.duration, raw.lengthSeconds) }
-        : { type: "video", url: videoUrl, duration: firstString(raw.duration, raw.lengthSeconds) },
+      media,
       postedAt,
       views: metrics.views,
       likes: metrics.likes,
-      replies: metrics.comments,
+      replies: metrics.replies,
       comments: metrics.comments,
+      reposts: metrics.reposts,
+      quotes: metrics.quotes,
+      bookmarks: metrics.bookmarks,
       shares: metrics.shares,
-      language: firstString(raw.language),
+      saves: metrics.saves,
+      language: firstString(raw.language, raw.lang, raw.defaultLanguage) ?? null,
       raw: { ...raw, isShort },
     },
     metrics,
@@ -152,34 +308,52 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   };
 }
 
+function channelTargetUrl(target: string): string {
+  const raw = (target ?? "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const handle = cleanHandle(raw);
+  return handle ? `https://www.youtube.com/@${handle}` : "";
+}
+
 export const youtubeAdapter: PlatformAdapter = {
   platform: "youtube",
   metadata,
   actors: {
     primary: {
-      slug: metadata.actor,
+      slug: ACTOR_PRIMARY,
       label: "Recommended",
       priceNote: metadata.note,
       price: metadata.price,
       unit: metadata.unit,
     },
     fallback: {
-      slug: metadata.fallback,
+      slug: ACTOR_FALLBACK,
       label: "Fallback",
-      priceNote: "Same normalized fields; switch if the primary is rate-limited or you prefer it.",
-      price: "—",
+      priceNote: "Flat per-video price (~$0.50/1,000 videos); likes via metadata; switch if the primary is rate-limited or you prefer this actor.",
+      price: "$0.50",
       unit: metadata.unit,
     },
   },
   buildInput(targets, maxItems, since, actor) {
-    const channelUrls = targets
-      .map((t) => (t.startsWith("http") ? t : `https://www.youtube.com/@${stripAt(handleFromTarget(t, "youtube"))}`))
-      .filter(Boolean);
+    const channelUrls = Array.from(new Set(targets.map(channelTargetUrl).filter(Boolean)));
+    const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
+    if (actor === ACTOR_FALLBACK) {
+      return {
+        startUrls: channelUrls,
+        maxItems: perTarget * Math.max(1, channelUrls.length),
+        includeShorts: true,
+        fetchLatestMetadata: true,
+      };
+    }
+    const oldestPostDate = since ? since.toISOString().slice(0, 10) : undefined;
     return {
-      actor: actor ?? metadata.actor,
-      channelUrls,
-      maxVideos: maxItems,
-      ...(since ? { newerThan: since.toISOString() } : {}),
+      startUrls: channelUrls.map((url) => ({ url })),
+      maxResults: perTarget,
+      maxResultsShorts: perTarget,
+      maxResultStreams: 0,
+      sortVideosBy: "NEWEST",
+      ...(oldestPostDate ? { oldestPostDate } : {}),
     };
   },
   normalizeDatasetItem: normalizeItem,

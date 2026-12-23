@@ -1,0 +1,158 @@
+[
+  {
+    "type": "post",
+    "id": "7391573088309534720",
+    "linkedinUrl": "https://linkedin.com/posts/maya-chen-gtm_ai-outbound-activity-7391573088309534720-AbCd",
+    "content": "Most GTM teams measure activity. The best teams measure learning velocity: how fast a rep turns a lost call into a sharper playbook.",
+    "author": {
+      "universalName": null,
+      "publicIdentifier": "maya-chen-gtm",
+      "type": "profile",
+      "name": "Maya Chen",
+      "linkedinUrl": "https://linkedin.com/in/maya-chen-gtm?miniProfileUrn=urn%3Ali%3Afsd_profile%3A123",
+      "info": "GTM systems & outbound experiments",
+      "website": "https://maya.example.com",
+      "websiteLabel": "Newsletter",
+      "avatar": {
+        "url": "https://media.licdn.com/dms/image/maya-profile.jpg",
+        "width": 800,
+        "height": 800,
+        "expiresAt": 1793315200000
+      }
+    },
+    "postedAt": {
+      "timestamp": 1766553600000,
+      "date": "2026-12-24T00:00:00.000Z",
+      "postedAgoShort": "2d",
+      "postedAgoText": "2 days ago • Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [
+      { "url": "https://media.licdn.com/dms/image/maya-post-1.jpg", "width": 1200, "height": 800 },
+      { "url": "https://media.licdn.com/dms/image/maya-post-2.jpg", "width": 1200, "height": 800 }
+    ],
+    "postVideo": null,
+    "socialContent": {
+      "shareUrl": "https://linkedin.com/posts/maya-chen-gtm_ai-outbound-activity-7391573088309534720-AbCd?utm_source=share"
+    },
+    "engagement": {
+      "likes": 1840,
+      "comments": 142,
+      "shares": 61,
+      "reactions": [
+        { "type": "LIKE", "count": 1520 },
+        { "type": "EMPATHY", "count": 180 },
+        { "type": "PRAISE", "count": 90 },
+        { "type": "INTEREST", "count": 50 }
+      ]
+    }
+  },
+  {
+    "type": "post",
+    "id": "7391573088309534721",
+    "linkedinUrl": "https://linkedin.com/posts/priya-nair-ai_agent-evals-activity-7391573088309534721-EfGh",
+    "content": "We replaced our lead scoring spreadsheet with a small eval harness. Here is the 5-step loop.",
+    "author": {
+      "publicIdentifier": "priya-nair-ai",
+      "type": "profile",
+      "name": "Priya Nair",
+      "linkedinUrl": "https://linkedin.com/in/priya-nair-ai",
+      "info": "AI systems for GTM",
+      "avatar": { "url": "https://media.licdn.com/dms/image/priya-profile.jpg" }
+    },
+    "postedAt": {
+      "date": "2026-12-22T03:40:00.000Z",
+      "postedAgoText": "2 days ago • Visible to anyone on or off LinkedIn"
+    },
+    "postImages": [],
+    "postVideo": {
+      "thumbnailUrl": "https://media.licdn.com/dms/image/priya-video-thumb.jpg",
+      "videoUrl": "https://media.licdn.com/dms/video/priya-video.mp4"
+    },
+    "engagement": { "likes": 527, "comments": 39, "shares": 12 }
+  },
+  {
+    "type": "repost",
+    "id": "7391573088309534722",
+    "linkedinUrl": "https://linkedin.com/feed/update/urn:li:activity:7391573088309534722",
+    "content": "",
+    "author": {
+      "publicIdentifier": "marco-builds",
+      "type": "profile",
+      "name": "Marco Silva",
+      "linkedinUrl": "https://linkedin.com/in/marco-builds"
+    },
+    "postedAt": { "timestamp": 1766500000000, "date": "2026-12-23T09:06:40.000Z" },
+    "repostId": "7391573088309534719",
+    "repost": { "id": "7391573088309534719" },
+    "repostedBy": {
+      "publicIdentifier": "marco-builds",
+      "name": "Marco Silva",
+      "linkedinUrl": "https://linkedin.com/in/marco-builds"
+    },
+    "engagement": { "likes": 18, "comments": 2, "shares": 0 }
+  },
+  {
+    "type": "quote",
+    "id": "7391573088309534723",
+    "linkedinUrl": "https://linkedin.com/posts/maya-chen-gtm_quote-activity-7391573088309534723-IjKl",
+    "content": "This is the clearest explanation of why reply-rate benchmarks need a baseline.",
+    "author": {
+      "publicIdentifier": "maya-chen-gtm",
+      "type": "profile",
+      "name": "Maya Chen",
+      "linkedinUrl": "https://linkedin.com/in/maya-chen-gtm"
+    },
+    "postedAt": { "date": "2026-12-21T16:00:00.000Z", "timestamp": 1766332800000 },
+    "repost": { "id": "7391573088309534719" },
+    "engagement": { "likes": 311, "comments": 24, "shares": 8 }
+  },
+  {
+    "type": "post",
+    "id": "7391573088309534724",
+    "linkedinUrl": "https://linkedin.com/feed/update/urn:li:activity:7391573088309534724",
+    "content": "Carousel post with document cover pages and an article link.",
+    "author": { "publicIdentifier": "maya-chen-gtm", "name": "Maya Chen" },
+    "postedAt": {
+      "postedAgoText": "3 days ago • Visible to anyone on or off LinkedIn",
+      "postedAgoShort": "3d"
+    },
+    "document": {
+      "title": "Outbound playbook",
+      "totalPageCount": 2,
+      "coverPages": [
+        {
+          "imageUrls": [
+            "https://media.licdn.com/dms/image/doc-cover-1.jpg",
+            "https://media.licdn.com/dms/image/doc-cover-2.jpg"
+          ]
+        }
+      ]
+    },
+    "article": {
+      "title": "Playbook",
+      "link": "https://example.com/playbook",
+      "image": { "url": "https://media.licdn.com/dms/image/article-cover.jpg" }
+    },
+    "engagement": {}
+  },
+  {
+    "type": "post",
+    "id": "7391573088309534725",
+    "linkedinUrl": "https://linkedin.com/posts/no-metrics-activity-7391573088309534725-MnOp",
+    "content": "No engagement block: counts stay null and a warning is returned.",
+    "author": { "publicIdentifier": "quiet_creator", "name": "Quiet Creator" },
+    "postedAt": { "date": "2026-12-19T12:00:00.000Z", "timestamp": 1766145600000 }
+  },
+  {
+    "type": "post",
+    "id": "7391573088309534726",
+    "content": "Missing postedAt must return null.",
+    "author": { "publicIdentifier": "no_date", "name": "No Date" },
+    "engagement": { "likes": 10, "comments": 1, "shares": 0 }
+  },
+  {
+    "linkedinUrl": "https://linkedin.com/posts/no-id-activity-0000",
+    "content": "Missing id must return null.",
+    "postedAt": { "date": "2026-12-18T00:00:00.000Z" }
+  }
+]

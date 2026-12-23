@@ -20,6 +20,7 @@ export interface ActorSpec {
   priceNote: string;
   price: string;
   unit: string;
+  costNotes?: string[];
 }
 
 export interface NormalizedCreator {
@@ -45,13 +46,28 @@ export interface NormalizedAccount {
   raw?: Record<string, unknown>;
 }
 
+export interface NormalizedMediaItem {
+  type: "image" | "video";
+  src: string;
+  url?: string;
+  thumbnailUrl?: string;
+}
+
+export interface NormalizedMedia {
+  type: "image" | "video" | "carousel";
+  src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+  items: NormalizedMediaItem[];
+}
+
 export interface NormalizedPost {
   platform: Platform;
   platformPostId: string;
   url?: string | null;
   kind: "post" | "repost" | "reply" | "quote" | "reel";
   text: string;
-  media?: unknown;
+  media?: NormalizedMedia | null;
   postedAt: string;
   views?: number | null;
   likes?: number | null;

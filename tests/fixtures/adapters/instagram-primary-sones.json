@@ -1,0 +1,176 @@
+[
+  {
+    "pk": "3284567890123456789",
+    "id": "3284567890123456789",
+    "code": "C5xYzAbCdEf",
+    "taken_at": 1798016400,
+    "media_type": 1,
+    "product_type": "feed",
+    "caption": {
+      "pk": "18012345678901234",
+      "text": "Exploring the beauty of nature #wildlife #photography"
+    },
+    "like_count": 45892,
+    "comment_count": 1247,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic",
+      "is_verified": true,
+      "profile_pic_url": "https://scontent.cdninstagram.com/natgeo-avatar.jpg"
+    },
+    "image_url": "https://scontent.cdninstagram.com/natgeo-post-1.jpg",
+    "post_url": "https://instagram.com/p/C5xYzAbCdEf/",
+    "scraped_username": "natgeo",
+    "scraped_at": 1798100000,
+    "is_pinned": false
+  },
+  {
+    "pk": "3284567890123456790",
+    "id": "3284567890123456790",
+    "code": "C5xYzAbCdEg",
+    "taken_at": 1797930000,
+    "media_type": 2,
+    "product_type": "clips",
+    "caption": {
+      "pk": "18012345678901235",
+      "text": "Behind the scenes of a reel shoot."
+    },
+    "like_count": 12000,
+    "comment_count": 310,
+    "view_count": 245000,
+    "play_count": 245000,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic",
+      "is_verified": true,
+      "profile_pic_url": "https://scontent.cdninstagram.com/natgeo-avatar.jpg"
+    },
+    "image_url": "https://scontent.cdninstagram.com/natgeo-reel-thumb.jpg",
+    "video_url": "https://scontent.cdninstagram.com/natgeo-reel.mp4",
+    "post_url": "https://instagram.com/reel/C5xYzAbCdEg/",
+    "is_pinned": false
+  },
+  {
+    "pk": "3284567890123456791",
+    "id": "3284567890123456791",
+    "code": "C5xYzAbCdEh",
+    "taken_at": 1797845400,
+    "media_type": 2,
+    "product_type": "clips",
+    "caption": {
+      "pk": "18012345678901236",
+      "text": "A reel with no view count published yet."
+    },
+    "like_count": 3200,
+    "comment_count": 88,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic",
+      "is_verified": true,
+      "profile_pic_url": "https://scontent.cdninstagram.com/natgeo-avatar.jpg"
+    },
+    "image_url": "https://scontent.cdninstagram.com/natgeo-reel2-thumb.jpg",
+    "video_url": "https://scontent.cdninstagram.com/natgeo-reel2.mp4",
+    "post_url": "https://instagram.com/reel/C5xYzAbCdEh/"
+  },
+  {
+    "pk": "3284567890123456792",
+    "id": "3284567890123456792",
+    "code": "C5xYzAbCdEi",
+    "taken_at": 1797764400,
+    "media_type": 8,
+    "product_type": "feed",
+    "caption": {
+      "pk": "18012345678901237",
+      "text": "Carousel: three slides from the field."
+    },
+    "like_count": 8200,
+    "comment_count": 165,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic",
+      "is_verified": true,
+      "profile_pic_url": "https://scontent.cdninstagram.com/natgeo-avatar.jpg"
+    },
+    "carousel_media": [
+      {
+        "media_type": 1,
+        "image_versions2": {
+          "candidates": [
+            {
+              "width": 1080,
+              "height": 1350,
+              "url": "https://scontent.cdninstagram.com/natgeo-carousel-1.jpg"
+            }
+          ]
+        }
+      },
+      {
+        "media_type": 1,
+        "image_versions2": {
+          "candidates": [
+            {
+              "width": 1080,
+              "height": 1350,
+              "url": "https://scontent.cdninstagram.com/natgeo-carousel-2.jpg"
+            }
+          ]
+        }
+      },
+      {
+        "media_type": 2,
+        "image_versions2": {
+          "candidates": [
+            {
+              "width": 1080,
+              "height": 1350,
+              "url": "https://scontent.cdninstagram.com/natgeo-carousel-3.jpg"
+            }
+          ]
+        },
+        "video_versions": [
+          { "url": "https://scontent.cdninstagram.com/natgeo-carousel-3.mp4" }
+        ]
+      }
+    ],
+    "post_url": "https://instagram.com/p/C5xYzAbCdEi/"
+  },
+  {
+    "pk": "3284567890123456793",
+    "id": "3284567890123456793",
+    "code": "C5xYzAbCdEj",
+    "taken_at": 1797678000,
+    "media_type": 1,
+    "product_type": "feed",
+    "caption": { "pk": "18012345678901238", "text": "" },
+    "like_count": 0,
+    "comment_count": 0,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic",
+      "is_verified": true,
+      "profile_pic_url": "https://scontent.cdninstagram.com/natgeo-avatar.jpg"
+    },
+    "image_url": "https://scontent.cdninstagram.com/natgeo-empty-caption.jpg",
+    "post_url": "https://instagram.com/p/C5xYzAbCdEj/"
+  },
+  {
+    "pk": "3284567890123456794",
+    "code": "C5xYzAbCdEk",
+    "media_type": 1,
+    "product_type": "feed",
+    "caption": { "pk": "18012345678901239", "text": "Missing taken_at must be rejected." },
+    "like_count": 10,
+    "user": {
+      "pk": "25025320",
+      "username": "natgeo",
+      "full_name": "National Geographic"
+    },
+    "image_url": "https://scontent.cdninstagram.com/natgeo-no-date.jpg"
+  }
+]
