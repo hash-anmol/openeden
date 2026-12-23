@@ -1,0 +1,197 @@
+"use client";
+
+import Link from "next/link";
+import type { DiscoverPostView } from "@/lib/discover/types";
+import type { OutlierRules } from "@/lib/scoring";
+import {
+  creatorTypeClass,
+  formatNumber,
+  formatRatio,
+  linkifySegments,
+  percentileLabel,
+  percentileTier,
+  ratioTier,
+  relativeTime,
+} from "@/lib/discover/format";
+import { categoryFlagsForPost } from "@/lib/discover/filters";
+import { MediaBlock } from "@/components/discover/MediaBlock";
+import {
+  BrandIcon,
+  DIcon,
+  VerifiedBadge,
+  platformBrand,
+} from "@/components/discover/icons";
+
+export function PostText({
+  text,
+  className = "",
+  id,
+}: {
+  text: string;
+  className?: string;
+  id?: string;
+}) {
+  const segments = linkifySegments(text || "");
+  return (
+    <div className={`post-text ${className}`.trim()} id={id}>
+      {segments.map((segment, index) =>
+        segment.url ? (
+          <span className="tco" key={`${index}-${segment.text.slice(0, 12)}`}>
+            {segment.text}
+          </span>
+        ) : (
+          <span key={`${index}-${segment.text.slice(0, 12)}`}>{segment.text}</span>
+        ),
+      )}
+    </div>
+  );
+}
+
+export function PostCard({
+  post,
+  rules,
+  asOfISO,
+  saved,
+  saving,
+  onOpenPost,
+  onToggleSaved,
+}: {
+  post: DiscoverPostView;
+  rules: OutlierRules;
+  asOfISO: string;
+  saved: boolean;
+  saving: boolean;
+  onOpenPost: (postId: string) => void;
+  onToggleSaved: (postId: string, nextSaved: boolean) => void;
+}) {
+  const creator = post.creator;
+  const asOf = new Date(asOfISO);
+  const flags = categoryFlagsForPost(
+    {
+      multiple: post.multiple,
+      percentile: post.percentile,
+      followers: creator.followers,
+      postedAt: post.postedAt,
+    },
+    rules,
+    asOf,
+  );
+  const showRatio = post.multiple !== null && post.multiple >= 1.5;
+  const pct = percentileLabel(post.percentile);
+  const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
+  const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onOpenPost(post.id);
+    }
+  }
+
+  return (
+    <article
+      className={`post-card ${post.media ? "media-card" : ""}`}
+      id={`post-${post.id}`}
+      tabIndex={0}
+      role="article"
+      aria-label={`Open post by ${creator.name}`}
+      onClick={() => onOpenPost(post.id)}
+      onKeyDown={handleKeyDown}
+    >
+      {post.kind === "reply" ? (
+        <div className="post-reply-tag">
+          <DIcon name="reply" size={12} />
+          Reply{flags.breakout ? " · breakout" : ""}
+        </div>
+      ) : null}
+      <div className="post-head">
+        <Link
+          href={creatorHref}
+          className="post-avatar-link"
+          onClick={(event) => event.stopPropagation()}
+          aria-label={`Open ${creator.name} profile`}
+          tabIndex={-1}
+        >
+          {creator.avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="avatar" src={creator.avatarUrl} alt="" />
+          ) : (
+            <span className="avatar avatar-fallback">{initial}</span>
+          )}
+        </Link>
+        <div className="post-who">
+          <Link
+            href={creatorHref}
+            className="post-name"
+            id={`creator-link-${post.id}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="post-name-text">{creator.name}</span>
+            {creator.verified ? <VerifiedBadge /> : null}
+          </Link>
+          <div className="post-sub">
+            @{creator.handle} · {relativeTime(post.postedAt, asOfISO)}
+            {post.kind === "quote" ? " · quoted" : ""}
+          </div>
+          {creator.type ? (
+            <div className="post-type-row">
+              <span className={`type-tag card-type ${creatorTypeClass(creator.type)}`}>
+                {creator.type}
+              </span>
+            </div>
+          ) : null}
+        </div>
+        <div className="post-head-right">
+          <button
+            type="button"
+            className={`save-btn ${saved ? "saved" : ""}`}
+            id={`save-${post.id}`}
+            title={saved ? "Remove from Saved" : "Save post"}
+            aria-label={saved ? "Remove from Saved" : "Save post"}
+            aria-pressed={saved}
+            disabled={saving}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSaved(post.id, !saved);
+            }}
+          >
+            {saved ? (
+              <BrandIcon name="bookmarkFilled" size={17} />
+            ) : (
+              <DIcon name="bookmark" size={17} />
+            )}
+          </button>
+          <span className="platform-mark" title="X (Twitter)">
+            <BrandIcon name={platformBrand(post.platform)} size={15} />
+          </span>
+        </div>
+      </div>
+      <PostText text={post.text} />
+      {post.media ? <MediaBlock media={post.media} /> : null}
+      <div className="post-foot">
+        <span className="metric" title={`${formatNumber(post.likes)} likes`}>
+          <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
+        </span>
+        <span className="metric" title={`${formatNumber(post.replies)} replies`}>
+          <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
+        </span>
+        <span className="metric" title={`${formatNumber(post.views)} views`}>
+          <DIcon name="eye" size={15} /> {formatNumber(post.views)}
+        </span>
+        <span className="badges">
+          {showRatio ? (
+            <span className={`badge ratio ${ratioTier(post.multiple)}`.trim()}>
+              {formatRatio(post.multiple)}
+            </span>
+          ) : null}
+          {pct ? (
+            <span className={`badge pct ${percentileTier(post.percentile)}`}>
+              {pct}
+            </span>
+          ) : null}
+        </span>
+      </div>
+    </article>
+  );
+}
