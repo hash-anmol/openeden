@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
+import { auth } from "@/server/auth/config";
+
+export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const res = await fetch(new URL("/api/auth/sign-out", request.url), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      cookie: request.headers.get("cookie") ?? "",
-    },
-  });
-  const response = NextResponse.json({ ok: res.ok });
-  const setCookie = res.headers.getSetCookie?.() ?? [];
-  for (const c of setCookie) response.headers.append("Set-Cookie", c);
-  return response;
+  try {
+    const result = await auth.api.signOut({
+      headers: request.headers,
+      returnHeaders: true,
+    });
+    const response = NextResponse.json({ ok: true, success: result.response.success });
+    const cookies = result.headers.getSetCookie?.() ?? [];
+    for (const cookie of cookies) {
+      response.headers.append("Set-Cookie", cookie);
+    }
+    return response;
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 500 });
+  }
 }
