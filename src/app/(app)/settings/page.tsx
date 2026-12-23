@@ -1,23 +1,17 @@
 import { requireActiveContext } from "@/server/auth/helpers";
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { getSettingsSnapshot } from "@/server/settings/service";
+import { SettingsView } from "@/components/settings/SettingsView";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const ctx = await requireActiveContext();
-  const s = ctx.workspace.settings;
-
-  return (
-    <PlaceholderPage
-      title="Settings"
-      description="Schedule, outlier rules, platforms, Apify connection, shared library and account. LUK-43 replaces this with the full settings panels."
-      ticket="LUK-43"
-      stats={[
-        { label: "Daily time", value: s.dailyTime },
-        { label: "Max posts / run", value: String(s.maxPostsPerRun) },
-        { label: "Budget cap", value: `$${s.budgetCapUsd}` },
-        { label: "Demo mode", value: s.demoMode ? "On" : "Off" },
-      ]}
-    />
-  );
+  const snapshot = await getSettingsSnapshot({
+    workspaceId: ctx.workspace.id,
+    workspaceName: ctx.workspace.name,
+    workspaceSlug: ctx.workspace.slug,
+    onboardingComplete: ctx.workspace.onboardingComplete,
+    user: { name: ctx.user.name, email: ctx.user.email, role: ctx.user.role },
+  });
+  return <SettingsView initialSnapshot={snapshot} />;
 }

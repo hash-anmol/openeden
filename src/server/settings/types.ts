@@ -1,0 +1,125 @@
+import type { Platform } from "@/lib/adapters/registry";
+import type { OutlierRules } from "@/lib/scoring";
+
+export type ActorOverride = { actor?: string; enabled?: boolean };
+export type ActorOverrideMap = Record<string, ActorOverride>;
+
+export interface SettingsView {
+  dailyTime: string;
+  timezone: string;
+  maxPostsPerRun: number;
+  runFrequency: "daily";
+  includeReplies: boolean;
+  includeReposts: boolean;
+  budgetCapUsd: number;
+  outlierRules: OutlierRules;
+  creatorTypes: string[];
+  contributorOptIn: boolean;
+  demoMode: boolean;
+}
+
+export interface SettingsDraft {
+  dailyTime: string;
+  timezone: string;
+  maxPostsPerRun: number;
+  runFrequency: "daily";
+  includeReplies: boolean;
+  includeReposts: boolean;
+  outlierRules: OutlierRules;
+  creatorTypes: string[];
+}
+
+export interface SettingsPlatformView {
+  key: Platform;
+  name: string;
+  short: string;
+  icon: string;
+  actor: string;
+  primaryActor: string;
+  fallbackActor: string;
+  enabled: boolean;
+  price: string;
+  unit: string;
+  note: string;
+  handleHint: string;
+  creators: number;
+  posts: number;
+}
+
+export interface PublicSettingsConnection {
+  id: string;
+  provider: string;
+  label: string;
+  status: string;
+  last4: string | null;
+  maskedKey: string;
+  hasKey: boolean;
+  budgetCapUsd: number;
+  testedAt: string | null;
+  actorConfig: ActorOverrideMap;
+  updatedAt: string | null;
+}
+
+export interface ApifyTestResponse {
+  ok: boolean;
+  username?: string;
+  plan?: string;
+  error?: string;
+  demo: boolean;
+  last4: string | null;
+  testedAt?: string;
+  connection?: PublicSettingsConnection;
+}
+
+export interface LibrarySettingsView {
+  contributorOptIn: boolean;
+  pending: number;
+  sent: number;
+  failed: number;
+  lastSyncAt: string | null;
+  cursor: number;
+}
+
+export interface LastRunSummary {
+  id: string;
+  status: string;
+  trigger: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  creators: number;
+  postsScanned: number;
+  postsNew: number;
+  postsByPlatform: Record<string, number>;
+  costUsd: number;
+  contributedCount: number;
+  error: string | null;
+  note: string | null;
+}
+
+export interface SettingsSnapshot {
+  fetchedAt: string;
+  user: { name: string; email: string; role: string };
+  workspace: {
+    id: string;
+    name: string;
+    slug: string;
+    onboardingComplete: boolean;
+    demoMode: boolean;
+  };
+  settings: SettingsView;
+  platforms: SettingsPlatformView[];
+  connection: PublicSettingsConnection;
+  apify: {
+    spendUsd: number;
+    capUsd: number;
+    percent: number;
+  };
+  library: LibrarySettingsView;
+  stats: {
+    trackedCreators: number;
+    enabledPlatforms: Platform[];
+    lastRun: LastRunSummary | null;
+    nextRunAt: string;
+  };
+  version: string;
+}
