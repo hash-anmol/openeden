@@ -32,7 +32,7 @@ try {
   const applied = new Set(rows.map((r) => r.hash));
   for (const entry of journal.entries) {
     const file = join(process.cwd(), "drizzle", entry.tag + ".sql");
-    if (applied.has(entry.idx)) continue;
+    if (applied.has(String(entry.idx))) continue;
     if (!existsSync(file)) {
       throw new Error("Missing migration SQL: " + file);
     }
