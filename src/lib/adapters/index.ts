@@ -1,4 +1,4 @@
-import type { Platform, PlatformAdapter } from "./types";
+import type { ActorSpec, Platform, PlatformAdapter } from "./types";
 import { PLATFORMS } from "./registry";
 import { xAdapter } from "./x";
 import { linkedinAdapter } from "./linkedin";
@@ -13,7 +13,7 @@ export const ADAPTERS: Record<Platform, PlatformAdapter> = {
 };
 
 export function getAdapter(platform: string): PlatformAdapter {
-  const key = platform.toLowerCase() as Platform;
+  const key = (platform ?? "").toLowerCase().trim() as Platform;
   return ADAPTERS[key] ?? xAdapter;
 }
 
@@ -28,7 +28,8 @@ export function resolveAdapter(platform: string, actorSlug?: string | null): Res
   const adapter = getAdapter(platform);
   const primary = adapter.metadata.actor;
   const fallback = adapter.metadata.fallback;
-  const actor = actorSlug || primary;
+  const requested = (actorSlug ?? "").trim();
+  const actor = requested || primary;
   return {
     adapter,
     actor,
@@ -37,12 +38,19 @@ export function resolveAdapter(platform: string, actorSlug?: string | null): Res
   };
 }
 
+export function getActorSpec(platform: string, actorSlug?: string | null): ActorSpec {
+  const { adapter, isFallback } = resolveAdapter(platform, actorSlug);
+  return isFallback ? adapter.actors.fallback : adapter.actors.primary;
+}
+
 export function listAdapters() {
   return Object.values(ADAPTERS).map((a) => ({
     platform: a.platform,
     ...a.metadata,
+    actors: a.actors,
   }));
 }
 
 export { PLATFORMS };
 export * from "./types";
+export * from "./common";

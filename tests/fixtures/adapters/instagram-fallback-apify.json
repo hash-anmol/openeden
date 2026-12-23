@@ -1,0 +1,96 @@
+[
+  {
+    "id": "3456789012345678901",
+    "shortCode": "DgqSvVqn29N",
+    "caption": "Apify's Instagram post scraper output: feed image with full metadata.",
+    "ownerUsername": "natgeo",
+    "ownerId": "25025320",
+    "ownerFullName": "National Geographic",
+    "ownerProfilePicUrl": "https://scontent.cdninstagram.com/natgeo-avatar.jpg",
+    "timestamp": "2026-12-22T14:00:00.000Z",
+    "likesCount": 21000,
+    "commentsCount": 412,
+    "displayUrl": "https://scontent.cdninstagram.com/apify-post-1.jpg",
+    "videoUrl": null,
+    "type": "Image",
+    "productType": "feed",
+    "url": "https://www.instagram.com/p/DgqSvVqn29N/",
+    "images": [],
+    "childPosts": [],
+    "isPinned": false,
+    "isSponsored": false
+  },
+  {
+    "id": "3456789012345678902",
+    "shortCode": "DgqSvVqn29O",
+    "caption": "Reel output with views and likes.",
+    "ownerUsername": "lena.codes",
+    "ownerId": "41200001",
+    "ownerFullName": "Lena Ortiz",
+    "ownerProfilePicUrl": "https://scontent.cdninstagram.com/lena-avatar.jpg",
+    "timestamp": "2026-12-21T09:30:00.000Z",
+    "likesCount": 4300,
+    "commentsCount": 97,
+    "videoViewCount": 88000,
+    "videoPlayCount": 92000,
+    "displayUrl": "https://scontent.cdninstagram.com/apify-reel-thumb.jpg",
+    "videoUrl": "https://scontent.cdninstagram.com/apify-reel.mp4",
+    "type": "Video",
+    "productType": "clips",
+    "url": "https://www.instagram.com/reel/DgqSvVqn29O/",
+    "isPinned": false
+  },
+  {
+    "id": "3456789012345678903",
+    "shortCode": "DgqSvVqn29P",
+    "caption": "Sidecar carousel with image slides.",
+    "ownerUsername": "marco.builds",
+    "ownerId": "41200002",
+    "ownerFullName": "Marco Silva",
+    "ownerProfilePicUrl": "https://scontent.cdninstagram.com/marco-avatar.jpg",
+    "timestamp": "2026-12-20T11:00:00.000Z",
+    "likesCount": 1200,
+    "commentsCount": 34,
+    "displayUrl": "https://scontent.cdninstagram.com/apify-carousel-thumb.jpg",
+    "type": "Sidecar",
+    "productType": "feed",
+    "url": "https://www.instagram.com/p/DgqSvVqn29P/",
+    "images": [
+      "https://scontent.cdninstagram.com/apify-carousel-1.jpg",
+      "https://scontent.cdninstagram.com/apify-carousel-2.jpg"
+    ],
+    "childPosts": [
+      {
+        "displayUrl": "https://scontent.cdninstagram.com/apify-carousel-1.jpg",
+        "type": "Image"
+      },
+      {
+        "displayUrl": "https://scontent.cdninstagram.com/apify-carousel-2.jpg",
+        "type": "Image"
+      }
+    ]
+  },
+  {
+    "id": "3456789012345678904",
+    "shortCode": "DgqSvVqn29Q",
+    "caption": "Missing engagement metrics stay null.",
+    "ownerUsername": "quiet.creator",
+    "ownerId": "41200003",
+    "ownerFullName": "Quiet Creator",
+    "ownerProfilePicUrl": "https://scontent.cdninstagram.com/quiet-avatar.jpg",
+    "timestamp": "2026-12-19T11:00:00.000Z",
+    "type": "Image",
+    "productType": "feed",
+    "url": "https://www.instagram.com/p/DgqSvVqn29Q/",
+    "displayUrl": "https://scontent.cdninstagram.com/apify-quiet.jpg"
+  },
+  {
+    "id": "3456789012345678905",
+    "shortCode": "DgqSvVqn29R",
+    "caption": "Missing timestamp must be rejected.",
+    "ownerUsername": "quiet.creator",
+    "ownerId": "41200003",
+    "likesCount": 5,
+    "displayUrl": "https://scontent.cdninstagram.com/apify-no-date.jpg"
+  }
+]

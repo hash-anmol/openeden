@@ -1,0 +1,102 @@
+[
+  {
+    "type": "video",
+    "id": "wwSzpaTHyS8",
+    "title": "Did The Future Already Happen?",
+    "status": "OK",
+    "url": "https://youtube.com/watch?v=wwSzpaTHyS8",
+    "description": "Go to the sponsor link to dive deeper into this topic.",
+    "duration": 755,
+    "views": 6501854,
+    "likes": 282499,
+    "comments": 1449,
+    "channel": {
+      "id": "UCsXVk37bltHxD1rDPwtNM8Q",
+      "name": "Kurzgesagt – In a Nutshell",
+      "handle": "/@kurzgesagt",
+      "url": "http://youtube.com/@kurzgesagt",
+      "subscriberCount": "1.7M subscribers"
+    },
+    "publishDate": "2026-12-22T10:00:00.000Z",
+    "uploadDate": "2026-12-22",
+    "thumbnails": [
+      { "url": "https://i.ytimg.com/vi/wwSzpaTHyS8/maxresdefault.jpg", "width": 1920, "height": 1080 }
+    ],
+    "isLive": false,
+    "isFamilySafe": true,
+    "latestMetadata": {
+      "views": 6501854,
+      "likes": 282499
+    }
+  },
+  {
+    "type": "video",
+    "id": "lfR7Qj04-UA",
+    "title": "The Ultimate Pixel Art Tutorial",
+    "url": "https://youtube.com/watch?v=lfR7Qj04-UA",
+    "description": "Learn pixel art fundamentals in this comprehensive tutorial.",
+    "duration": 854,
+    "views": 1997072,
+    "likes": 93698,
+    "comments": 1449,
+    "channel": {
+      "id": "UCMLJ_TROV89ll587opuuY4w",
+      "name": "Saultoons",
+      "handle": "/@saultoons",
+      "subscriberCount": "177K subscribers",
+      "badges": ["Verified"]
+    },
+    "publishDate": "Jan 30, 2024",
+    "thumbnails": [
+      { "url": "https://i.ytimg.com/vi/lfR7Qj04-UA/maxresdefault.jpg", "width": 1280, "height": 720 }
+    ],
+    "keywords": ["pixel art tutorial", "aseprite"],
+    "isLive": false,
+    "isFamilySafe": true
+  },
+  {
+    "type": "video",
+    "id": "shortsAb12",
+    "title": "A Shorts upload from the fallback actor",
+    "url": "https://youtube.com/shorts/shortsAb12",
+    "description": "",
+    "duration": 38,
+    "views": 45000,
+    "likes": 2100,
+    "channel": {
+      "id": "UCshorts0001",
+      "name": "Saultoons",
+      "handle": "/@saultoons",
+      "url": "https://youtube.com/@saultoons"
+    },
+    "publishDate": "2026-12-23T07:00:00.000Z",
+    "thumbnails": [
+      { "url": "https://i.ytimg.com/vi/shortsAb12/hqdefault.jpg", "width": 480, "height": 360 }
+    ]
+  },
+  {
+    "type": "video",
+    "id": "noMetricsAb1",
+    "title": "A row without view or like counts",
+    "url": "https://youtube.com/watch?v=noMetricsAb1",
+    "description": "",
+    "channel": {
+      "id": "UCquiet0002",
+      "name": "Quiet Channel",
+      "handle": "/@quiet_channel"
+    },
+    "publishDate": "2026-12-19T07:00:00.000Z"
+  },
+  {
+    "type": "video",
+    "id": "noDateAb1234",
+    "title": "Missing publish date must be rejected",
+    "url": "https://youtube.com/watch?v=noDateAb1234",
+    "views": 50,
+    "channel": {
+      "id": "UCnodate0003",
+      "name": "No Date Channel",
+      "handle": "/@nodate_channel"
+    }
+  }
+]
