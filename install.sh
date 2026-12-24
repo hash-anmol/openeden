@@ -1,12 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-cd "$(dirname "$0")"
+
+# Supports both local runs (./install.sh inside a cloned repo) and one-line bootstrap:
+#   curl -fsSL https://raw.githubusercontent.com/hash-anmol/openeden/main/install.sh | bash
+REPO_URL="${OPENEDEN_REPO_URL:-https://github.com/hash-anmol/openeden.git}"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
+fi
 
 fail() {
   echo "install.sh: $*" >&2
   exit 1
 }
+
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/docker-compose.yml" ] && [ -f "$SCRIPT_DIR/.env.example" ]; then
+  cd "$SCRIPT_DIR"
+elif [ -f "$PWD/docker-compose.yml" ] && [ -f "$PWD/.env.example" ]; then
+  cd "$PWD"
+else
+  command -v git >/dev/null 2>&1 || fail "git is required to clone OpenEden (or clone the repo and run ./install.sh)"
+  TARGET_DIR="${OPENEDEN_DIR:-$PWD/openeden}"
+  if [ -d "$TARGET_DIR/.git" ]; then
+    echo "Using existing repository at ${TARGET_DIR}"
+  elif [ -e "$TARGET_DIR" ]; then
+    fail "target directory ${TARGET_DIR} already exists and is not a git repo (set OPENEDEN_DIR to choose another path)"
+  else
+    echo "Cloning OpenEden into ${TARGET_DIR} ..."
+    git clone --depth 1 "$REPO_URL" "$TARGET_DIR"
+  fi
+  cd "$TARGET_DIR"
+fi
 
 command -v docker >/dev/null 2>&1 || fail "Docker is required (see https://docs.docker.com/get-docker/)"
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required (the 'docker compose' command)"
@@ -23,14 +49,24 @@ gen_secret() {
   fi
 }
 
+# Read KEY from .env, stripping matching single/double quotes (compatible with wizard.sh).
 get_var() {
-  grep -E "^${1}=" .env 2>/dev/null | head -n 1 | cut -d= -f2- || true
+  local raw val sq="'\\''"
+  raw="$(grep -E "^${1}=" .env 2>/dev/null | tail -n 1 || true)"
+  val="${raw#*=}"
+  if [[ "$val" == \'*\' ]]; then
+    val="${val:1:${#val}-2}"
+    val="${val//"$sq"/\'}"
+  elif [[ "$val" == \"*\" ]]; then
+    val="${val:1:${#val}-2}"
+  fi
+  printf '%s' "$val"
 }
 
 set_var() {
   local key="$1" val="$2"
   if grep -qE "^${key}=" .env; then
-    awk -v k="$key" -v v="$val" 'BEGIN { FS="="; OFS="=" } $1 == k { print k "=" v; next } { print }' .env > .env.tmp
+    K="$key" V="$val" awk 'BEGIN { FS="="; k=ENVIRON["K"]; v=ENVIRON["V"] } $1 == k { print k "=" v; next } { print }' .env > .env.tmp
     mv .env.tmp .env
   else
     printf '%s=%s\n' "$key" "$val" >> .env
@@ -91,7 +127,7 @@ echo "Building images and starting OpenEden (postgres, migrate, web, worker)..."
 echo "First build can take a few minutes."
 docker compose up -d --build postgres migrate web worker
 
-health_url="http://localhost:${web_port}/api/health"
+health_url="http://127.0.0.1:${web_port}/api/health"
 http_ok() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsS --max-time 5 "$1" >/dev/null 2>&1
@@ -116,10 +152,11 @@ done
 
 echo
 echo "OpenEden is up."
-echo "  App URL:       ${app_url}"
+echo "  App URL:         ${app_url}"
 echo "  First-run setup: open ${app_url}/setup?token=<SETUP_TOKEN>"
 echo "  Read SETUP_TOKEN from .env with: grep '^SETUP_TOKEN=' .env"
-echo "  Existing admin? Sign in at ${app_url}/login"
-echo "  Optional TLS proxy: set SITE_ADDRESS (and APP_URL) in .env, then run: docker compose --profile caddy up -d"
+echo "  Existing admin?  Sign in at ${app_url}/login"
+echo "  Guided wizard:   run ./wizard.sh anytime to change mode, ports, HTTPS, or Library URL"
+echo "  Optional TLS:    set SITE_ADDRESS (and APP_URL) in .env, then run: docker compose --profile caddy up -d"
 echo
 echo "CRITICAL: back up OPENEDEN_MASTER_KEY from .env; without it saved Apify keys cannot be decrypted."

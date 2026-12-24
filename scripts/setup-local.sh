@@ -28,7 +28,14 @@ if (!s.endsWith("\n")) s += "\n";
 const gen = () => crypto.randomBytes(32).toString("hex");
 function get(key) {
   const m = s.match(new RegExp("^" + key + "=(.*)$", "m"));
-  return m ? m[1].trim() : "";
+  if (!m) return "";
+  let v = m[1].trim();
+  if (v.startsWith("'") && v.endsWith("'")) {
+    v = v.slice(1, -1).replace(/'\\''/g, "'");
+  } else if (v.startsWith('"') && v.endsWith('"')) {
+    v = v.slice(1, -1);
+  }
+  return v;
 }
 function set(key, val) {
   const re = new RegExp("^" + key + "=.*$", "m");

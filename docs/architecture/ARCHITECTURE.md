@@ -71,5 +71,5 @@ Estimated monthly cost with 20 creators × 20 new posts/day on each platform (BR
 ## Sources
 
 - Apify Store API (`https://api.apify.com/v2/acts/<username~name>` and `/v2/store?search=…`), pulled 2026-12-23; public pages `apify.com/<slug>`.
-- Tara's 18 Dec export index: `/home/tryluke1_gmail_com/OpenBot/Shared/content-scrapes/2026-12-18-x-creator-posts/INDEX.md`.
+- Initial 18 Dec X creator posts export index: [`docs/seed/x-snapshot/INDEX.md`](../seed/x-snapshot/INDEX.md).
 - Architecture brief sources: Eden outlier help page, Postiz, Twenty, Supabase, n8n, Better Auth, pg-boss, BullMQ, Temporal, Mixpost, Cal.com/Cal.diy, pgvector, Apify API/terms.

@@ -1,21 +1,153 @@
+<div align="center">
+
 # OpenEden
 
-**Open-source, self-hostable creator discovery workspace.** Find outlier posts across X, LinkedIn, Instagram and YouTube, track creators and lists, and schedule scraping with your own Apify key — or opt in to the shared OpenEden Library.
+**Open-source, self-hostable creator discovery workspace.**
 
-**Open source · Self-hostable · AGPL-3.0 app / Apache-2.0 SDK & schema**
+Find outlier posts across X, LinkedIn, Instagram, and YouTube. Track creators, organize lists, and run scheduled scraping with your own Apify key — or start free in demo mode.
 
-Built with Next.js 15 (App Router), React 19, TypeScript, Drizzle ORM, Postgres 18 (`pgvector`), Better Auth and pg-boss. One Docker image runs both the web app and the background worker; one `docker compose` file runs the whole stack.
+[![CI](https://github.com/hash-anmol/openeden/actions/workflows/ci.yml/badge.svg)](https://github.com/hash-anmol/openeden/actions/workflows/ci.yml)
+[![App License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+[![SDK & Schema: Apache-2.0](https://img.shields.io/badge/schema%20%26%20SDK-Apache--2.0-green.svg)](LICENSE-SDK)
+[![Docker Compose](https://img.shields.io/badge/deploy-Docker%20Compose-2496ED.svg)](docker-compose.yml)
+[![Node 22](https://img.shields.io/badge/node-%E2%89%A522-339933.svg)](package.json)
+
+[**Quick Start**](#quick-start) · [**Setup Wizard**](#option-2--guided-setup-wizard-interactive) · [**Screenshots**](#screenshots) · [**Architecture**](#architecture) · [**Security**](#security-and-before-going-public) · [**Deploying Guide**](docs/DEPLOYING.md)
+
+</div>
 
 [![OpenEden Discover feed](docs/ui-samples/01-discover.png)](docs/ui-samples/01-discover.png)
 
+---
+
+## Quick start
+
+One command gets Postgres 18 (`pgvector`), automatic database migrations, the Next.js web app, and the background worker running. No Redis, no external queue, and no paid API key required to try it.
+
+### Choose your setup path
+
+| Path | Best for | Command | Starts with |
+| --- | --- | --- | --- |
+| **One-command install** | Fastest Docker setup on Linux/macOS/WSL | `curl -fsSL https://raw.githubusercontent.com/hash-anmol/openeden/main/install.sh \| bash` | Clean workspace + `/setup` |
+| **Guided setup wizard** | Step-by-step interactive prompts (ports, mode, HTTPS, Library) | `./wizard.sh` (or double-click `setup.command` on macOS) | Clean workspace + `/setup` |
+| **Local dev + seeded demo** | Contributing or exploring 2,031 real X sample posts right away | `pnpm install && pnpm setup:local` | Pre-seeded Discover feed |
+
+### Prerequisites
+
+- **Docker paths:** [Docker Engine](https://docs.docker.com/get-docker/) with Compose v2 (`docker compose`).
+- **Local dev path:** Node.js 22+, pnpm 10, and Docker (for Postgres).
+- **Apify API key:** Optional. Demo mode runs with mocked Apify calls and zero spend.
+
+---
+
+### Option 1 · One-command install (Docker, automatic)
+
+Run this from the folder where you want OpenEden installed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hash-anmol/openeden/main/install.sh | bash
+```
+
+Prefer cloning first?
+
+```bash
+git clone https://github.com/hash-anmol/openeden.git
+cd openeden
+./install.sh
+```
+
+What `install.sh` does for you:
+
+1. Clones `hash-anmol/openeden` into `./openeden` if you ran the `curl` one-liner (override the folder with `OPENEDEN_DIR=/path`).
+2. Creates `.env` from `.env.example` with mode `0600` and generates random secrets (`POSTGRES_PASSWORD`, `OPENEDEN_MASTER_KEY`, `BETTER_AUTH_SECRET`, `SETUP_TOKEN`, `OPENEDEN_INSTANCE_ID`). Existing `.env` values are never overwritten.
+3. Builds and starts `postgres`, `migrate`, `web`, and `worker` with Docker Compose.
+4. Waits for `http://127.0.0.1:<WEB_PORT>/api/health` to turn healthy (up to 3 minutes; prints logs if it times out).
+5. Prints your app URL and next step.
+
+**Finish setup in your browser:**
+
+```bash
+grep '^SETUP_TOKEN=' openeden/.env   # or .env if already inside the folder
+```
+
+Open `http://localhost:3000/setup?token=<SETUP_TOKEN>`, create your admin account and workspace, and `/setup` locks automatically. Sign in at `http://localhost:3000/login` afterwards.
+
+> **Important:** Back up `OPENEDEN_MASTER_KEY` from `.env` in a password manager. Without it, saved Apify keys cannot be decrypted after a restore.
+
+---
+
+### Option 2 · Guided setup wizard (interactive)
+
+Want a friendly step-by-step installer that checks Docker, lets you pick Demo vs. Live mode, checks ports, hides custom secrets, configures optional HTTPS with Caddy, and opens setup in your browser?
+
+```bash
+git clone https://github.com/hash-anmol/openeden.git
+cd openeden
+./wizard.sh
+```
+
+On **macOS**, you can also double-click **`setup.command`** inside the cloned folder.
+
+The 6 wizard stages:
+
+1. **Check prerequisites** — verifies Docker, Compose v2, and the Docker daemon (opens the install guide if missing).
+2. **Mode, ports, and URL** — choose Demo mode (no spend) or Live mode (your own Apify key), set `WEB_PORT`, `POSTGRES_PORT`, `APP_URL`, and optional `SITE_ADDRESS` for automatic Caddy HTTPS.
+3. **Database and security secrets** — keeps existing saved values untouched; auto-generates strong random secrets (or accepts hidden custom input).
+4. **Apify and optional Shared Library** — opens your Apify integrations page when in Live mode and optionally sets `LIBRARY_BASE_URL`.
+5. **Build and start OpenEden** — validates Compose, builds and starts the stack (with Caddy automatically when a real domain is entered), and waits for `/api/health`.
+6. **First-run admin account** — copies `SETUP_TOKEN` to your clipboard without printing it in the terminal (when a clipboard tool is available) and opens `/setup` in your browser.
+
+Stop anytime with `Ctrl-C` and re-run `./wizard.sh` — it remembers values already saved in `.env`.
+
+---
+
+### Option 3 · Local development + seeded demo workspace
+
+Want to jump straight into a populated feed with **19 X creators, 2,031 posts (830 replies), 5 curated lists, 6 sample Library creators, and fixture runs `RUN-1004`–`RUN-1008`**?
+
+```bash
+git clone https://github.com/hash-anmol/openeden.git
+cd openeden
+pnpm install
+pnpm setup:local
+```
+
+Then start the web app and background worker in two terminals:
+
+```bash
+PORT=3000 pnpm start   # web: http://localhost:3000
+pnpm worker            # background worker (demo mode, no network spend)
+```
+
+For hot-reload development, run `pnpm dev` and `pnpm worker:dev` instead.
+
+**Seeded demo credentials (local demo only — never expose publicly):**
+
+- **Email:** `admin@openeden.local`
+- **Password:** `openeden-demo`
+- **Workspace:** `Anmol's GTM Lab` (onboarding complete, demo mode enabled)
+
+---
+
+### Demo mode vs. Live mode
+
+| Mode | Setting | Behavior |
+| --- | --- | --- |
+| **Demo mode** (default) | `OPENEDEN_DEMO_MODE=1` | Uses mocked Apify runs and fixture data. Zero external calls, zero spend. Demo keys (`apify_api_demo_…`) pass connection testing offline. |
+| **Live mode** | `OPENEDEN_DEMO_MODE=0` | Calls Apify with your workspace's encrypted API key. Enforces `maxItems` and `maxTotalChargeUsd` per run plus your workspace monthly budget cap. |
+
+To switch a running install to live scraping, re-run `./wizard.sh` and choose option `2` (or set `OPENEDEN_DEMO_MODE=0` in `.env` and run `docker compose up -d web worker`), then enter your Apify token in **Onboarding** or **Settings**.
+
+---
+
 ## What is OpenEden?
 
-OpenEden is a self-hosted alternative to hosted creator-discovery tools. You bring your own Apify token (encrypted at rest, shown only as a masked last 4), pick creators on the platforms you care about, and let the worker collect public posts on a schedule. OpenEden computes per-creator baselines and outlier multiples so you can sort and filter for the posts that broke out, save them to lists, and keep a private workspace.
+OpenEden is a self-hosted alternative to hosted creator-discovery tools. You bring your own Apify token (encrypted at rest, shown only as a masked last 4), pick creators on the platforms you care about, and let the worker collect public posts on a schedule. OpenEden calculates per-creator baselines and outlier multiples so you can spot the posts that broke out, save them to lists, and keep a private workspace.
 
-- **Self-hosted by default:** Docker Compose with `web`, `worker`, `postgres` and an optional `caddy` TLS profile. No Redis, no external queue, no hosted dependencies required.
-- **Demo mode:** Try the seeded X snapshot (19 creators, 2,031 posts, lists, fixture runs) with mocked Apify calls and zero network spend.
-- **Bring your own keys:** Apify tokens are encrypted with a key derived from `OPENEDEN_MASTER_KEY`; the UI and API only ever return a last-4 mask.
-- **Opt-in Shared Library:** Contribute and pull public creator/post data through a hosted Library API. Private fields, keys, lists, notes, emails and workspace/user identifiers are never included.
+- **Self-hosted by default:** `web`, `worker`, `postgres` (`pgvector/pgvector:pg18`), one-shot `migrate`, and an optional `caddy` HTTPS profile.
+- **No extra infrastructure:** Background jobs, cron schedules, retries, and budget locks all run inside Postgres with `pg-boss`.
+- **Bring your own keys:** Apify tokens are encrypted with HKDF + AES-256-GCM derived from `OPENEDEN_MASTER_KEY` and bound to the workspace, connection, and provider.
+- **Opt-in Shared Library:** Optionally contribute and pull public creator/post snapshots through a Library API without ever sharing keys, lists, notes, emails, or account IDs.
 
 ## Screenshots
 
@@ -59,165 +191,20 @@ OpenEden is a self-hosted alternative to hosted creator-discovery tools. You bri
 
 ## Features
 
-### Discover
-
-- Outlier feed with 4-column masonry and dense table layout (36 posts per batch).
-- Search, category chips (**All**, **Breakouts**, **Hidden gems**, **Viral now**, **All-time greats**), sort menu (recommended/outlier, views, likes, recent) and a filter popover for platforms, format, replies, follower range, minimum outlier multiple, top percentile and posted-within days.
-- Post detail modal with full text, media, metric grid, outlier math (post value ÷ creator median, percentile, baseline sample), creator link, original URL and save-to-list picker (existing lists or create one).
-- Replies are stored and kept in scoring baselines but hidden from Discover by default; reposts are excluded and quotes are included.
-
-### Creators
-
-- Directory with search, creator-type filter, sortable columns, tracking toggle and row actions.
-- Creator profile with bio/followers/joined stats, Posts / Lists / Settings views, outlier stats and tracking controls (daily frequency, max posts, include replies/reposts, exclude from feed, baseline window).
-- Add-creator modal across X, LinkedIn, Instagram and YouTube using a handle or profile URL; new creators wait in a pending state until their first scrape.
-
-### Lists
-
-- Built-in curated lists (GTM Engineers, Outbound Playbooks, Founder-Led Sales, Content Formats) plus Saved posts and user-created lists.
-- List detail with Creators / Posts tabs, add/remove creators, remove posts, rename/delete custom lists; built-in lists cannot be deleted.
-
-### Onboarding
-
-Full-screen 4-step wizard for new workspaces:
-
-1. **Welcome** — workspace name, role and goal.
-2. **Connect Apify** — token input with test connection, masked last-4 success state, budget cap stepper ($1–$100, default $5), or skip for now. Demo tokens (`apify_api_demo_…`) succeed without network access.
-3. **Platforms & creators** — per-platform toggles, X prefilled with the seeded creators, add handles/URLs, and pull creators from the OpenEden Library modal (search, platform tabs, multi-add).
-4. **Schedule & Library** — daily run time (05:00–09:00, default 06:00 IST), max posts per run (100/200/500), shared-library contribution toggle, summary and cost estimate. Finishing creates tracking configs, queues the first run, marks onboarding complete and lands on Scraping.
-
-Onboarding can be replayed from Settings without wiping data.
-
-### Scraping console and worker pipeline
-
-- Console with tracked-creator/post counts, spend vs budget cap, next run, platform integration cards (actor selector with primary/fallback, enable/disable, price) and run history.
-- **Run now** queues a real run; the run drawer shows steps, live logs, cost, contribution counts and errors. In demo mode a worker processes the run via the mocked Apify client and fixture data in a few seconds.
-- The pg-boss worker (bundled to `worker.js`, same Docker image) schedules due workspaces, reserves budget under a database lock (holds + settled usage), rejects over-cap runs, enforces one active run per connection, polls Apify with bounded backoff, normalizes datasets through the platform adapters, upserts posts/metrics, recomputes scores and settles observed usage.
-- Raw payloads are retained for 30 days by a periodic cleanup job.
-
-### Shared OpenEden Library
-
-- Opt-in per workspace (onboarding and Scraping/Settings). Local contributions go through an outbox and are pushed to `LIBRARY_BASE_URL`; a scheduled pull advances a cursor from `/api/v1/changes`.
-- API routes: `POST /api/v1/instances`, `POST /api/v1/contributions`, `GET /api/v1/changes`, `GET /api/v1/creators`.
-- Dedupe by `(platform, platform_post_id)` with `first_seen_at = LEAST`, newest content wins, metric snapshots append, no echo back to the contributing instance, and Library scores are recomputed.
-- In local demo mode no network calls are made; six sample Library creators (`lib-1`…`lib-6`) are seeded for the onboarding pull modal.
-- Opting out stops future writes and pulls; already pulled copies remain.
-
-### Settings
-
-- Schedule (daily time, timezone, max posts, run frequency).
-- Outlier rules (breakout, hidden gem + follower ceiling, viral window/multiple, all-time percentile) and editable creator types.
-- Platform integrations (primary/fallback actor per platform, enabled toggle, prices).
-- Apify connection (masked last 4, status, test, replace key, budget cap).
-- Shared Library (opt-in toggle, last sync, contribution stats).
-- Account/workspace (workspace name, admin email, sign out, replay setup guide, demo-mode indicator).
+- **Discover:** 4-column masonry and sortable table layouts (36 posts per batch), debounced search, category chips (**All**, **Breakouts**, **Hidden gems**, **Viral now**, **All-time greats**), filter popover (platforms, format, replies, follower range, min outlier multiple, top percentile, posted-within days), URL-synced filters, and a post detail modal with outlier math and save-to-list picker.
+- **Creators:** Directory with search, creator-type filter, sorting, and tracking toggles; creator profile with bio, baseline stats, Top/All posts, Lists membership, and per-creator tracking drawer; Add Creator modal for X, LinkedIn, Instagram, and YouTube.
+- **Lists:** Built-in curated lists (`GTM Engineers`, `Outbound Playbooks`, `Founder-Led Sales`, `Content Formats`), Saved posts, and custom user lists with Creators/Posts tabs, inline creation, rename, and delete protection for built-ins.
+- **Onboarding (4 steps):** Workspace profile → Apify key test & budget cap (or skip) → platform toggles, handles/URLs & Shared Library pull modal → schedule, contribution toggle, cost estimate, and first queued run. Replayable anytime from Settings without wiping data.
+- **Scraping console & worker:** Spend vs. budget cap meter, per-platform primary/fallback actor selector, **Run now**, run detail drawer with live steps/logs/cost/errors, DB-locked budget reservations, one active run per connection, retry/backoff polling, and 30-day raw-payload retention.
+- **Shared OpenEden Library:** Opt-in outbox contribution and cursor-based incremental sync (`/api/v1/instances`, `/api/v1/contributions`, `/api/v1/changes`, `/api/v1/creators`) with `(platform, platform_post_id)` deduplication and tombstones. Six sample creators (`lib-1`–`lib-6`) are seeded in local demo mode.
+- **Settings:** Daily schedule, timezone, max posts, editable outlier rules & creator types, platform actors/pricing, masked Apify key replacement & budget cap, Shared Library opt-in/stats, and account/replay/sign-out controls.
 
 ### Outlier scoring defaults
 
-- Primary metric: X views (fallback likes), LinkedIn likes + comments, Instagram Reels views (else likes), YouTube views.
-- Baseline: same account + post kind; last 30 posts plus posts from the past 7 days; median of the primary metric. A badge requires a baseline of at least 20 posts, at least 5 non-null samples and median > 0.
-- `multiple = value / median`; percentile is computed with `percent_rank()` over the cohort.
-- Categories (editable in Settings): **Breakout** ≥ 5×, **Hidden gem** ≥ 3× and creator followers < 10,000, **Viral now** posted within 14 days and ≥ 3×, **All-time greats** top 1% by percentile.
-- Default creator types: GTM Engineer, Founder, Content & Creative, AI & Automation.
-
-## Quick start
-
-### Requirements
-
-- Docker Engine with Compose v2 (`docker compose`) for the Docker paths.
-- For local development: Node.js 22+, pnpm 10, and Docker (for the bundled Postgres).
-- An Apify account/token is optional — demo mode needs none.
-
-### One-command install (Docker, production-style)
-
-```bash
-git clone https://github.com/hash-anmol/openeden.git
-cd openeden
-./install.sh
-```
-
-`install.sh`:
-
-1. Copies `.env.example` to `.env` if missing and fills every `CHANGE_ME` secret with a random value (existing secrets and an existing `.env` are preserved).
-2. Generates `POSTGRES_PASSWORD`, `OPENEDEN_MASTER_KEY`, `BETTER_AUTH_SECRET`, `SETUP_TOKEN` and `OPENEDEN_INSTANCE_ID`, and keeps `DATABASE_URL` in sync with the Postgres password/port.
-3. Builds and starts `postgres`, `migrate`, `web` and `worker` with `docker compose`.
-4. Waits for `GET /api/health` to return OK (up to 3 minutes; prints container logs if it times out).
-5. Prints the app URL and setup instructions. Read the token from `.env`:
-
-```bash
-grep '^SETUP_TOKEN=' .env
-# then open http://localhost:3000/setup?token=<SETUP_TOKEN>
-```
-
-The first admin creates the workspace, and `/setup` locks afterwards. Sign in at `/login` from then on.
-
-> **Back up `OPENEDEN_MASTER_KEY`.** It is required to decrypt saved Apify tokens. A database backup without this key cannot restore your stored credentials.
-
-### Manual Docker Compose path
-
-```bash
-cp .env.example .env
-# Edit .env: set POSTGRES_PASSWORD, OPENEDEN_MASTER_KEY, BETTER_AUTH_SECRET, SETUP_TOKEN,
-# OPENEDEN_INSTANCE_ID (generate values with: openssl rand -hex 32)
-
-docker compose up -d --build
-docker compose ps
-docker compose logs -f web worker
-```
-
-The `migrate` service applies Drizzle migrations automatically once Postgres is healthy, and `web`/`worker` wait for it to finish. Open `http://localhost:3000/setup?token=$SETUP_TOKEN`, create the admin account and workspace, then complete onboarding.
-
-Optional HTTPS with Caddy:
-
-```bash
-# In .env: SITE_ADDRESS=openeden.example.com and APP_URL=https://openeden.example.com
-docker compose --profile caddy up -d
-```
-
-Caddy obtains and renews certificates automatically for `SITE_ADDRESS` and proxies to `web:3000`. If you use another reverse proxy, point it at `http://localhost:${WEB_PORT}` and set `APP_URL` to your public URL.
-
-For upgrades, back up first (see below), then:
-
-```bash
-git pull
-docker compose build
-docker compose up -d
-```
-
-Migrations run again as needed before `web`/`worker` start.
-
-### Local development + seeded demo instance
-
-The seeded demo workspace gives you 19 X creators, 2,031 posts (including 830 replies), media/avatars, 5 lists, 6 sample Library creators and fixture runs `RUN-1004`…`RUN-1008`, with onboarding already complete so the app opens straight into Discover.
-
-```bash
-cp .env.example .env          # optional: setup:local creates and fills .env if missing
-pnpm install
-pnpm setup:local
-```
-
-`pnpm setup:local` (`scripts/setup-local.sh`):
-
-- Generates any missing secrets in `.env` and syncs `DATABASE_URL`.
-- Starts the `postgres` service from `docker-compose.yml` (host port `POSTGRES_PORT`, default 5432; change `POSTGRES_PORT`/`DATABASE_URL` if 5432 is already taken).
-- Runs `node scripts/migrate.mjs`, seeds the demo snapshot (`SEED_DEMO=1 pnpm db:seed`) and runs `pnpm build` (Next standalone + `worker.js`).
-
-Then start the app in two terminals:
-
-```bash
-PORT=3000 pnpm start   # web: http://localhost:3000
-pnpm worker            # background worker (demo mode, no network spend)
-```
-
-Or use dev mode: `pnpm dev` (hot reload) and `pnpm worker:dev`.
-
-**Seeded demo login (demo-only credentials — never expose publicly):**
-
-- Email: `admin@openeden.local`
-- Password: `openeden-demo`
-- Workspace: `Anmol's GTM Lab` (onboarding complete, demo mode on)
-
-These credentials come from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env` and are only used by `pnpm db:seed`. If you already have a Postgres 18 instance running on 5432, point `DATABASE_URL` at it and run `node scripts/migrate.mjs && pnpm db:seed` directly instead of starting the compose Postgres.
+- **Primary metric:** X views (fallback likes), LinkedIn likes + comments, Instagram Reels views (else likes), YouTube views.
+- **Baseline:** Same account and post kind; last 30 posts plus posts from the past 7 days; median of the primary metric. Badges require a baseline of ≥ 20 posts, ≥ 5 non-null samples, and median > 0.
+- **Formula:** `multiple = value / median`; percentile computed with `percent_rank()` over the cohort.
+- **Categories (editable in Settings):** **Breakout** ≥ 5× · **Hidden gem** ≥ 3× & followers < 10,000 · **Viral now** posted within 14 days & ≥ 3× · **All-time greats** top 1%.
 
 ## Architecture
 
@@ -225,63 +212,69 @@ These credentials come from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` in `.env`
 
 | Layer | Choice |
 | --- | --- |
-| Web | Next.js 15 App Router, React 19, TypeScript, Drizzle ORM; standalone output |
-| Database | Postgres 18 with `pgvector` (`pgvector/pgvector:pg18`); JSONB raw payloads, full-text `tsvector`, window functions |
-| Queue / jobs | pg-boss inside Postgres (no Redis); cron, retries/backoff, unique idempotency keys, exclusive jobs |
-| Worker | Same Docker image as web, `node worker.js` (esbuild bundle of `src/worker/index.ts`), scalable |
-| Auth | Better Auth email/password sessions; first-run `/setup?token=…` bootstrap that locks after the admin is created |
-| Secrets | `OPENEDEN_MASTER_KEY` → HKDF → AES-256-GCM per connection with AAD `workspace_id\|connection_id\|provider`; UI/API return last4 only |
-| Deploy | Docker Compose: `postgres`, `migrate`, `web`, `worker`, optional `caddy`; `./install.sh` or `pnpm setup:local` |
-| Licence | AGPL-3.0-only app; Apache-2.0 SDK/schema notice |
+| Web | Next.js 15 App Router, React 19, TypeScript, Drizzle ORM (standalone output) |
+| Database | Postgres 18 with `pgvector` (`pgvector/pgvector:pg18`) |
+| Queue / jobs | `pg-boss` inside Postgres (no Redis); cron, retries, idempotency keys, locks |
+| Worker | Same Docker image running `node worker.js` (esbuild bundle of `src/worker/index.ts`) |
+| Auth | Better Auth email/password sessions; `/setup?token=…` bootstrap locks after first admin |
+| Encryption | `OPENEDEN_MASTER_KEY` → HKDF → AES-256-GCM per connection with AAD; UI/API return last 4 only |
+| Deploy | Docker Compose (`postgres`, `migrate`, `web`, `worker`, optional `caddy`) |
+| License | `AGPL-3.0-only` app; `Apache-2.0` SDK/schema notice |
 
-Data flow for a daily scrape:
-
-1. The scheduler enqueues due tracking configs as scrape jobs with unique idempotency keys (`pg-boss`).
-2. The worker reserves budget under a DB lock (summing signed usage events: holds + settlements), rejects over-cap runs, and allows one active run per connection.
-3. The worker decrypts the workspace Apify token, starts the platform actor with `maxItems` and `maxTotalChargeUsd`, and records the run/dataset IDs. A started run is never auto-restarted.
-4. `scrape.poll` polls with bounded backoff; 429/5xx responses retry; an invalid token marks the connection invalid.
-5. Once terminal, observed cost (`usageTotalUsd`) and the dataset are fetched; the adapter normalizes rows; one transaction upserts posts/metrics, settles usage and updates the run.
-6. Baselines and post scores are recomputed; Discover reads the latest counters.
-7. Opted-in local posts enter the Library outbox; a scheduled pull merges Library changes via `/api/v1/changes`.
+```mermaid
+flowchart LR
+  S[Scheduler cron] -->|pg-boss job| W[Worker]
+  W -->|Lock & hold budget| DB[(Postgres 18)]
+  W -->|Start + poll actor| A[Apify / Mock client]
+  A -->|Dataset + cost| W
+  W -->|Normalize, upsert, settle & score| DB
+  DB --> U[Next.js Web UI]
+  DB -->|Opt-in public only| L[Shared Library API]
+```
 
 More detail: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) and [`docs/architecture/BUILD_SPEC.md`](docs/architecture/BUILD_SPEC.md).
 
-## Platform integrations
+## Platform integrations and cost estimate
 
-OpenEden talks to Apify actors through a mockable client. Each platform has a primary actor and a fallback; users can switch actors per platform in Scraping/Settings.
+Each platform has a primary actor and a fallback selectable in **Scraping** or **Settings**:
 
-| Platform | Primary actor | Fallback actor | Primary pricing note |
+| Platform | Primary actor | Fallback actor | Listed primary pricing note |
 | --- | --- | --- | --- |
 | X / Twitter | `altimis/scweet` | `xquik/x-tweet-scraper` | $0.30 / 1k results + $0.006 start; posts, replies, quotes, views, media |
 | LinkedIn | `harvestapi/linkedin-profile-posts` | `supreme_coder/linkedin-post` | $2.00 / 1k posts; reactions/comments add $0.002 each; empty page $0.001 |
 | Instagram | `sones/instagram-posts-scraper-lowcost` | `apify/instagram-post-scraper` | $0.30 / 1k posts + $0.005 start; no login needed |
 | YouTube | `streamers/youtube-channel-scraper` | `apidojo/youtube-scraper` | $1.00 / 1k videos on Apify BRONZE ($1.30 on FREE); likes on fallback |
 
-### Cost estimate (not a bill)
+**Cost estimate (not a bill):** At 20 creators × 20 new posts/day on each platform at Apify BRONZE pricing, listed rates work out to roughly X ≈ $3.78, LinkedIn ≈ $24.00 (+ empty-page charges), Instagram ≈ $3.75, YouTube ≈ $12.00 at 12k videos (typically ~$1 for 600–1k videos/month) — **about $33–44/month total**. Actual charges are billed directly by Apify to your key and may change; light users on Apify's free credit may pay $0. OpenEden enforces your budget cap client- and worker-side.
 
-At 20 creators × 20 new posts/day on each platform at Apify BRONZE pricing, Apify's listed rates work out to roughly: X ≈ $3.78, LinkedIn ≈ $24.00 (+ empty-page charges), Instagram ≈ $3.75, YouTube ≈ $12.00 at 12k videos (more realistically 600–1k videos/month ≈ $1). **Total ≈ $33–44/month at 12k posts/platform** — this is an estimate, not a bill; actual charges are billed by Apify to the user's own key, prices can change, and light users on Apify's free credit may pay $0. OpenEden records observed `usageTotalUsd` per run and enforces the workspace budget cap client- and worker-side.
+> **Testing note:** Automated checks and demo flows run against `MockApifyClient` with fixture data. `RealApifyClient` is unit-tested for cost caps, polling, `429 Retry-After`, and retries; run your first live-key test with a small budget cap (e.g. $1–$5).
 
-## Shared Library privacy
+## Security and before going public
 
-The OpenEden Library is opt-in on both sides. When enabled, an instance contributes only public data: platform, platform post ID, URL, post text, media URLs, timestamps, public metrics, public creator profile snapshot and actor provenance. It never contributes Apify keys, lists, notes, workspace/user IDs, emails or media binaries. Each contribution carries a random `instance_id` rather than an account identity, and batches are limited, validated and idempotent (`Idempotency-Key`). Contributions update a change log; other instances pull incrementally from `/api/v1/changes?since=<sequence>` and merge by `(platform, platform_post_id)`.
+- **Secrets live only in `.env`:** `.env` is gitignored and excluded from Docker builds. `.env.example` contains placeholders only. Both `install.sh` and `wizard.sh` create `.env` with `chmod 600`.
+- **Back up `OPENEDEN_MASTER_KEY`:** Losing it makes stored encrypted Apify tokens unrecoverable. Keep it in a secret manager separately from database backups.
+- **Apify tokens are write-only:** Encrypted at rest, decrypted only inside server/worker code, never logged, and returned only as a masked last 4.
+- **Shared Library privacy:** Only public creator/post fields leave an opted-in instance — never Apify keys, lists, notes, workspace/user IDs, emails, or media binaries.
+- **Before exposing an instance to the public internet:** Keep new deployments on `localhost`, a private LAN, or a VPN/Tailscale tailnet until these two hardening items are closed:
+  1. Email sign-up is currently open in Better Auth (`src/server/auth/config.ts`), and a signed-in user without a workspace membership falls back to the default workspace (`src/server/auth/helpers.ts`).
+  2. `POST /api/v1/instances` is currently unauthenticated (designed for local/demo Shared Library testing).
 
-If you run your own hosted Library, publish separate data terms and a takedown path. Local instances can point `LIBRARY_BASE_URL` at it, or leave it empty in demo mode.
+Also set `OPENEDEN_DEMO_MODE=0`, remove or change `SEED_ADMIN_*`, and configure HTTPS (`SITE_ADDRESS` + `APP_URL` with Caddy or your own reverse proxy).
 
-## Security notes
+## Day-to-day operations
 
-- **Secrets stay in the environment.** `.env` is gitignored and excluded from Docker builds; `.env.example` contains placeholders only. `install.sh`/`setup-local.sh` generate random secrets and restrict `.env` permissions. Never commit real credentials.
-- **`OPENEDEN_MASTER_KEY` is backup-critical.** It derives (HKDF) the AES-256-GCM key used to encrypt stored Apify tokens. The ciphertext is bound to workspace, connection and provider via AAD. Losing the master key means saved Apify keys cannot be decrypted — keep it in your secret manager and back it up separately from the database.
-- **Apify tokens are write-only.** They are validated server-side, encrypted at rest, decrypted only inside server/worker code when starting or polling a run, never logged, and exposed to the UI/API only as label, status and last 4 digits.
-- **Auth and setup.** Better Auth email/password sessions (httpOnly, SameSite=Lax, Secure when `APP_URL` is https). `/setup` requires a timing-safe `SETUP_TOKEN` match and locks after the first admin is created. App routes are protected by middleware and a server-side active-context check; workspaces without completed onboarding are routed to `/onboarding`. Add LAN/tailnet origins explicitly with `AUTH_TRUSTED_ORIGINS` when needed.
-- **Demo mode.** `OPENEDEN_DEMO_MODE=1` uses a mocked Apify client and seeded fixture runs with no external network calls or spend. Set it to `0` for production and do not reuse the demo admin credentials or demo Apify tokens.
-- **Shared Library privacy.** Only public post/creator fields leave an opted-in instance. Opting out stops future contributions and pulls; copies already pulled stay local and can be removed independently.
+### Enable automatic HTTPS with Caddy
 
-## Backup and restore
-
-Backups use `pg_dump` custom format. If the Compose `postgres` container is running, the scripts execute `pg_dump`/`pg_restore` inside it; otherwise they fall back to local `pg_dump`/`pg_restore` using `DATABASE_URL` from `.env`.
+Set `SITE_ADDRESS=openeden.example.com` and `APP_URL=https://openeden.example.com` in `.env`, point DNS at the host, open ports 80/443, and run:
 
 ```bash
-# Timestamped backup in ./backups/ (or pass an explicit path)
+docker compose --profile caddy up -d
+```
+
+### Backup and restore
+
+```bash
+# Create a timestamped pg_dump backup in ./backups/ (or pass a custom path)
 ./scripts/backup.sh
 ./scripts/backup.sh /secure/backups/openeden-$(date -u +%F).dump
 
@@ -291,74 +284,79 @@ docker compose stop web worker
 docker compose start web worker
 ```
 
-- **Also back up `OPENEDEN_MASTER_KEY`** (and the rest of `.env`) separately from the database. Without the same master key, restored encrypted Apify tokens cannot be decrypted; users must re-enter their keys.
-- Scheduled example: `0 3 * * * cd /opt/openeden && ./scripts/backup.sh >> /var/log/openeden-backup.log 2>&1`.
-- Test restores on a copy before relying on them.
+Always back up `OPENEDEN_MASTER_KEY` alongside your database dumps.
 
-See [`docs/DEPLOYING.md`](docs/DEPLOYING.md) for the full self-hosting guide, environment reference and troubleshooting.
+### Upgrade
 
-## Configuration
+```bash
+./scripts/backup.sh
+git pull
+docker compose up -d --build
+curl -fsS http://localhost:3000/api/health
+```
 
-Copy `.env.example` to `.env` and adjust. Key variables:
+### Scale workers
+
+```bash
+docker compose up -d --scale worker=3
+```
+
+Workers coordinate safely through Postgres (`pg-boss` queues, budget reservation locks, and one-active-run-per-connection checks).
+
+See [`docs/DEPLOYING.md`](docs/DEPLOYING.md) for the complete self-hosting reference and troubleshooting guide.
+
+## Configuration reference
 
 | Variable | Purpose |
 | --- | --- |
-| `WEB_PORT` | Host port for the web container (default `3000`). |
-| `POSTGRES_PORT` | Host port bound to Postgres in Compose (default `5432`). |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres database and credentials (`POSTGRES_PASSWORD` is required by Compose). |
-| `DATABASE_URL` | Host-side connection string for migrations/seed/backup/local dev; Compose services use the internal `postgres` hostname. |
+| `WEB_PORT` | Host port for the web app (default `3000`). |
+| `POSTGRES_PORT` | Host port for Postgres in Compose (default `5432`). |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Postgres database and credentials (`POSTGRES_PASSWORD` is required). |
+| `DATABASE_URL` | Host-side connection string for local scripts/dev; Compose services use the internal `postgres` host. |
 | `OPENEDEN_MASTER_KEY` | 32-byte secret (64 hex chars) for encrypting Apify tokens. **Back it up.** |
 | `BETTER_AUTH_SECRET` | Better Auth session signing secret. |
-| `SETUP_TOKEN` | First-run bootstrap token for `/setup?token=…`. |
-| `APP_URL` | Public base URL of the instance. |
+| `SETUP_TOKEN` | One-time bootstrap token for `/setup?token=…`. |
+| `APP_URL` | Public base URL of this instance. |
 | `AUTH_TRUSTED_ORIGINS` | Optional comma-separated extra origins allowed to sign in. |
 | `OPENEDEN_INSTANCE_ID` | Random instance identifier (`oe-…`). |
-| `LIBRARY_BASE_URL` | Optional hosted Library base URL (empty in demo/local mode). |
-| `OPENEDEN_DEMO_MODE` | `1` = mocked Apify and fixture runs; `0` = real Apify calls. |
-| `SEED_DEMO`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Local demo seeding only (`pnpm db:seed` / `setup:local`). |
-| `SITE_ADDRESS` | Optional Caddy hostname for the `caddy` profile. |
+| `LIBRARY_BASE_URL` | Optional hosted Library API base URL (empty = local-only). |
+| `OPENEDEN_DEMO_MODE` | `1` = mocked Apify & fixtures; `0` = live Apify calls. |
+| `SEED_DEMO`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Local demo seeding only (`pnpm db:seed` / `pnpm setup:local`). |
+| `SITE_ADDRESS` | Optional domain for the `caddy` automatic HTTPS profile. |
 
 ## Scripts
 
 | Command | Purpose |
 | --- | --- |
-| `./install.sh` | Generate `.env` secrets, build/start Compose stack, wait for health, print setup instructions. |
-| `pnpm setup:local` | Local dev bootstrap: start compose Postgres, migrate, seed demo snapshot, build. |
-| `pnpm dev` | Next.js dev server (`next dev -H 0.0.0.0`). |
-| `pnpm build` | `next build` (standalone) + bundle `worker.js` + copy static/public into standalone. |
-| `pnpm start` | Run the production standalone server (`node .next/standalone/server.js`). |
-| `pnpm worker` / `pnpm worker:dev` | Run the bundled worker / TS worker in watch-free dev. |
-| `pnpm lint` | ESLint. |
-| `pnpm typecheck` | `tsc --noEmit`. |
-| `pnpm test` | Vitest unit/integration tests (no live network calls). |
-| `pnpm db:generate` | Generate a Drizzle migration from the schema. |
-| `pnpm db:migrate` | Apply migrations via `tsx src/db/migrate.ts`. |
-| `pnpm db:seed` | Seed demo snapshot, Library sample creators, lists, fixture runs and scores. |
-| `node scripts/migrate.mjs` | Apply `drizzle/*.sql` migrations (used by Docker/CI/install). |
-| `node scripts/build-worker.mjs` | Bundle `src/worker/index.ts` to `worker.js` with esbuild. |
-| `./scripts/backup.sh [file]` | `pg_dump` custom-format backup (Compose container or local fallback). |
-| `./scripts/restore.sh <file>` | Restore a custom-format backup into the database. |
+| `./install.sh` | One-command non-interactive Docker install (works locally or via `curl \| bash`). |
+| `./wizard.sh` | Interactive 6-stage setup wizard (also double-clickable via `setup.command` on macOS). |
+| `pnpm setup:local` | Local dev bootstrap: Compose Postgres, migrate, seed demo snapshot, build. |
+| `pnpm dev` / `pnpm start` | Next.js dev server / production standalone server. |
+| `pnpm worker:dev` / `pnpm worker` | TypeScript worker / bundled `worker.js`. |
+| `pnpm lint` / `pnpm typecheck` / `pnpm test` | ESLint, `tsc --noEmit`, and Vitest suite (offline, mocked Apify). |
+| `pnpm build` | Build Next.js standalone app, bundle `worker.js`, copy static/public assets. |
+| `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:seed` | Drizzle migration generation, migrate, and demo seed. |
+| `./scripts/backup.sh` / `./scripts/restore.sh` | `pg_dump` / `pg_restore` helpers (Compose container or local fallback). |
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
 
-- **Verify job:** Ubuntu runner with a `pgvector/pgvector:pg18` Postgres service, Node 22, pnpm 10 (cached), `pnpm install --frozen-lockfile`, `node scripts/migrate.mjs`, `pnpm db:seed` (tests expect the seeded demo workspace), `pnpm lint`, `pnpm typecheck`, `pnpm test -- --no-file-parallelism` (DB-backed test files run sequentially against the one test database), `pnpm build`.
-- **Docker job:** validates `docker compose config -q` and builds the production image.
+- **Verify:** Ubuntu runner + `pgvector/pgvector:pg18`, Node 22, pnpm 10, `node scripts/migrate.mjs`, `pnpm db:seed`, `pnpm lint`, `pnpm typecheck`, `pnpm test -- --no-file-parallelism`, `pnpm build`.
+- **Docker:** `docker compose config -q` validation and production `docker build`.
 
-All test Apify paths use mocks/fixtures; CI uses fixed test-only secrets and never contacts Apify.
+All CI tests use mocked Apify clients and test-only secrets — CI never contacts Apify.
 
-## Contributing and self-hosting
+## Contributing
 
-- Repository: `hash-anmol/openeden`. Issues and PRs are welcome.
-- Use Node 22 and pnpm 10. Run `pnpm install`, then `pnpm lint && pnpm typecheck && pnpm test && pnpm build` before opening a PR.
-- Never commit `.env` files, real Apify tokens, `OPENEDEN_MASTER_KEY`, or other secrets. Keep tests offline (mock the Apify client) and avoid live Apify calls in development unless you intend to spend on your own token.
-- Schema changes should be additive and generated with `pnpm db:generate` (`drizzle/`).
-- Self-hosters: run one instance per host or environment, back up Postgres **and** `OPENEDEN_MASTER_KEY`, and set `OPENEDEN_DEMO_MODE=0` with a real setup token before exposing the app. To scale workers, use `docker compose up -d --scale worker=3`; they share the Postgres-backed queue and exclusive locks.
+1. Fork or clone `hash-anmol/openeden` and use Node 22 + pnpm 10.
+2. Run `pnpm install`, then `pnpm lint && pnpm typecheck && pnpm test && pnpm build` before opening a PR.
+3. Keep tests offline (mock Apify) and never commit `.env` files, real tokens, or `OPENEDEN_MASTER_KEY`.
+4. Generate schema changes with `pnpm db:generate` and keep migrations additive.
 
 ## License
 
-- **Application:** GNU Affero General Public License v3.0 only (`AGPL-3.0-only`) — see [`LICENSE`](LICENSE). If you run a modified version as a network service, the AGPL requires making the modified source available.
-- **SDK / schema notice:** Apache License 2.0 — see [`LICENSE-SDK`](LICENSE-SDK).
+- **Application:** GNU Affero General Public License v3.0 only ([`LICENSE`](LICENSE)). Running a modified version as a network service requires publishing the modified source.
+- **SDK / schema notice:** Apache License 2.0 ([`LICENSE-SDK`](LICENSE-SDK)).
 
-If you operate a hosted shared OpenEden Library, publish separate Library data terms and a takedown process alongside these licences.
+If you operate a hosted Shared Library, publish separate Library data terms and a takedown process alongside these licenses.
