@@ -9,27 +9,29 @@ import {
   looksLikeProfileUrl,
   normalizeCreatorHandle,
 } from "@/lib/creators/handle";
+import type { TagSelection, TagSummary } from "@/lib/tags";
+import { TagPicker, tagsPayloadFromSelections } from "@/components/tags/TagPicker";
 
 export function AddCreatorModal({
-  creatorTypes,
+  creatorTypes: _legacyCreatorTypes,
+  tagOptions,
   defaults,
   demoMode = false,
   onClose,
   onCreated,
 }: {
-  creatorTypes: string[];
+  creatorTypes?: string[];
+  tagOptions?: TagSummary[];
   defaults: { includeReplies: boolean; includeReposts: boolean };
   demoMode?: boolean;
   onClose: () => void;
   onCreated: (handle: string) => void;
 }) {
-  const types = creatorTypes.length
-    ? creatorTypes
-    : ["GTM Engineer", "Founder", "Content & Creative", "AI & Automation"];
+  void _legacyCreatorTypes;
   const [platform, setPlatform] = useState<Platform>("x");
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState(types[0]);
+  const [tagSelections, setTagSelections] = useState<TagSelection[]>([]);
   const [track, setTrack] = useState(true);
   const [autoScrape, setAutoScrape] = useState(true);
   const [syncMetadata, setSyncMetadata] = useState(true);
@@ -73,7 +75,7 @@ export function AddCreatorModal({
           platform,
           ...target,
           name: name.trim() || undefined,
-          type,
+          type: "",
           track,
           autoScrape,
           includeReplies,
@@ -98,11 +100,20 @@ export function AddCreatorModal({
         setSaving(false);
         return;
       }
+      const createdHandle = data.creator?.handle ?? parsed.handle;
+      if (tagSelections.length > 0) {
+        const payload = tagsPayloadFromSelections(tagSelections);
+        await fetch(`/api/creators/${encodeURIComponent(createdHandle)}/tags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+      }
       const fallbackMessage = autoScrape
         ? "Queued (starts in ~60s) · batching with 1 new creator"
         : "Creator added · scheduled for the next daily run (no immediate scrape).";
       setCreated({
-        handle: data.creator?.handle ?? parsed.handle,
+        handle: createdHandle,
         message: data.autoScrape?.message ?? fallbackMessage,
         queued: Boolean(data.autoScrape?.queued),
         batchCount: data.autoScrape?.batchCount,
@@ -275,19 +286,17 @@ export function AddCreatorModal({
             </div>
 
             <div className="field-block">
-              <label>Creator type</label>
-              <div className="choice-row" id="add-type-row">
-                {types.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`choice-btn ${type === t ? "active" : ""}`}
-                    aria-pressed={type === t}
-                    onClick={() => setType(t)}
-                  >
-                    {t}
-                  </button>
-                ))}
+              <label htmlFor="add-tags">Tags (optional)</label>
+              <TagPicker
+                id="add-tags"
+                value={tagSelections}
+                onChange={setTagSelections}
+                options={tagOptions}
+                placeholder="Type a tag and press Enter to create…"
+                ariaLabel="Creator tags"
+              />
+              <div className="help-line">
+                Pick as many as you like, or leave empty. New tags are created with a color automatically.
               </div>
             </div>
 

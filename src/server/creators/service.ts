@@ -57,6 +57,12 @@ import {
   filterAndSortDirectoryCreators,
   mergeCreatorTypes,
 } from "@/lib/creators/directory";
+import {
+  listWorkspaceTagsWithUsage,
+  loadCreatorTags,
+  loadTagsForCreators,
+  loadTagsForPosts,
+} from "@/server/tags/load";
 import type {
   CreatorProfileData,
   CreatorsDirectoryData,
@@ -95,6 +101,8 @@ export interface CreatorListFilters {
   type?: string | null;
   sort?: string | null;
   dir?: string | null;
+  tags?: string | string[] | null;
+  tagMode?: string | null;
 }
 
 type DirectoryQueryRow = {
@@ -238,7 +246,7 @@ export async function loadDirectoryCreators(
       )
     order by c.name asc
   `);
-  return result.rows.map((row) => {
+  const mapped = result.rows.map((row) => {
     const lastScrapedAt = toIso(row.lastScrapedAt);
     const postsTracked = Number(row.postsTracked ?? 0);
     const platform = (normalizePlatform(row.platform) ?? "x") as Platform;
@@ -287,8 +295,14 @@ export async function loadDirectoryCreators(
       includeReposts: Boolean(row.includeReposts),
       excludeFromFeed: Boolean(row.excludeFromFeed),
       baseline: row.baseline,
+      tags: [] as DirectoryCreator["tags"],
     };
   });
+  const tagMap = await loadTagsForCreators(workspaceId, mapped.map((row) => row.id));
+  for (const row of mapped) {
+    row.tags = tagMap.get(row.id) ?? [];
+  }
+  return mapped;
 }
 
 export async function loadWorkspaceLists(workspaceId: string): Promise<ListSummary[]> {
@@ -340,15 +354,23 @@ export interface WorkspaceCreatorSettings {
 export async function getCreatorsDirectoryData(
   workspaceId: string,
   settings: WorkspaceCreatorSettings,
+  filters?: CreatorListFilters,
 ): Promise<CreatorsDirectoryData> {
   const breakoutX = settings.outlierRules?.breakoutX ?? 5;
   const rows = await loadDirectoryCreators(workspaceId, breakoutX);
-  const [allLists, memberships] = await Promise.all([
+  const hasFilters =
+    filters !== undefined &&
+    [filters.q, filters.type, filters.tags, filters.sort, filters.dir].some(
+      (value) => value !== undefined && value !== null && value !== "",
+    );
+  const visibleRows = hasFilters ? filterAndSortDirectoryCreators(rows, filters) : rows;
+  const [allLists, memberships, workspaceTags] = await Promise.all([
     loadWorkspaceLists(workspaceId),
     loadMemberships(workspaceId),
+    listWorkspaceTagsWithUsage(workspaceId),
   ]);
   return {
-    creators: rows,
+    creators: visibleRows,
     stats: computeDirectoryStats(rows),
     creatorTypes: mergeCreatorTypes(settings.creatorTypes, rows),
     lists: allLists,
@@ -359,6 +381,7 @@ export async function getCreatorsDirectoryData(
       includeReposts: settings.defaultIncludeReposts ?? false,
     },
     demoMode: Boolean(settings.demoMode),
+    tags: workspaceTags,
   };
 }
 
@@ -483,7 +506,10 @@ function mapProfileAccount(
   };
 }
 
-function mapProfileCreator(creator: typeof creators.$inferSelect): ProfileCreator {
+function mapProfileCreator(
+  creator: typeof creators.$inferSelect,
+  tags: ProfileCreator["tags"] = [],
+): ProfileCreator {
   return {
     id: creator.id,
     name: creator.name,
@@ -492,6 +518,7 @@ function mapProfileCreator(creator: typeof creators.$inferSelect): ProfileCreato
     type: creator.type,
     avatarUrl: creator.avatarUrl ?? null,
     origin: creator.origin,
+    tags,
   };
 }
 
@@ -568,11 +595,19 @@ export async function getCreatorProfile(
       multiple,
       percentile: toNumberOrNull(row.percentile),
       metric: row.metric ?? null,
+      tags: [],
     });
   }
   const postDtos = [...byPost.values()].sort(
     (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime(),
   );
+  const [creatorTags, postTagMap] = await Promise.all([
+    loadCreatorTags(workspaceId, creator.id),
+    loadTagsForPosts(workspaceId, postDtos.map((post) => post.id)),
+  ]);
+  for (const post of postDtos) {
+    post.tags = postTagMap.get(post.id) ?? [];
+  }
 
   const postsTracked = postDtos.length;
   const replies = postDtos.filter((p) => p.kind === "reply").length;
@@ -652,7 +687,7 @@ export async function getCreatorProfile(
   const asOf = toIso(latestRun?.startedAt) ?? lastScrapedAt;
 
   return {
-    creator: mapProfileCreator(creator),
+    creator: mapProfileCreator(creator, creatorTags),
     account: mapProfileAccount(account, pending, trackingByAccount.get(account.id)),
     accounts: accounts.map((a) => mapProfileAccount(a, pending, trackingByAccount.get(a.id))),
     posts: postDtos,
@@ -808,11 +843,15 @@ export async function createCreatorForWorkspace(
         ? settings.creatorTypes
         : DEFAULT_CREATOR_TYPES;
 
-  const requestedType = (params.type ?? "").trim();
+  const rawType = params.type;
+  const requestedType = (rawType ?? "").trim();
+  const explicitEmptyType = rawType !== undefined && rawType !== null && requestedType === "";
   if (requestedType && !allowedTypes.includes(requestedType)) {
     throw new CreatorServiceError(400, "INVALID_TYPE", "Choose a valid creator type.");
   }
-  const creatorType = requestedType || allowedTypes[0] || DEFAULT_CREATOR_TYPES[0];
+  const creatorType = explicitEmptyType
+    ? ""
+    : requestedType || allowedTypes[0] || DEFAULT_CREATOR_TYPES[0];
 
   const track = params.track ?? true;
   const frequency =

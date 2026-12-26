@@ -1,3 +1,5 @@
+import { creatorTypeClass } from "@/lib/discover/format";
+
 export function fmtNum(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.0+$/, "") + "M";
@@ -25,14 +27,11 @@ export function ratioTone(r: number | null | undefined): "" | "low" | "mid" | "t
   return "low";
 }
 
-export function typeTagClass(type: string | null | undefined): string {
-  const map: Record<string, string> = {
-    "GTM Engineer": "t-gtm",
-    Founder: "t-founder",
-    "Content & Creative": "t-content",
-    "AI & Automation": "t-ai",
-  };
-  return map[type ?? ""] ?? "t-muted";
+export function typeTagClass(
+  type: string | null | undefined,
+  color?: string | null,
+): string {
+  return creatorTypeClass(type, color);
 }
 
 export function fmtDate(iso: string | null | undefined): string {

@@ -11,11 +11,20 @@ import {
   sortDirectoryCreators,
   type DirectorySortKey,
 } from "@/lib/creators/directory";
-import { fmtDayTime, fmtInt, fmtNum, fmtRatio, typeTagClass } from "@/lib/creators/format";
+import { fmtDayTime, fmtInt, fmtNum, fmtRatio } from "@/lib/creators/format";
 import { readMetadataState } from "@/lib/creators/metadata-state";
 import { getCreatorTrackingStatus } from "@/lib/creators/status";
 import type { TrackingStateLike } from "@/lib/creators/tracking";
 import type { CreatorsDirectoryData, DirectoryCreator } from "@/lib/creators/types";
+import {
+  itemMatchesTagTokens,
+  normalizeTagMatchMode,
+  type TagMatchMode,
+  type TagSummary,
+  type TagView,
+} from "@/lib/tags";
+import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
+import { TagFilterPills } from "@/components/tags/TagFilterPills";
 import { AddCreatorModal } from "./AddCreatorModal";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
@@ -124,17 +133,35 @@ export function CreatorsDirectory({
   breakoutX,
   defaults,
   demoMode = false,
-}: CreatorsDirectoryData) {
+  tags: initialTags,
+  initialTagFilters,
+}: CreatorsDirectoryData & {
+  initialTagFilters?: { tags: string[]; tagMode: TagMatchMode };
+}) {
   const router = useRouter();
   const [creators, setCreators] = useState(initialCreators);
+  const [tagOptions, setTagOptions] = useState<TagView[]>(initialTags ?? []);
   const [listState, setListState] = useState(initialLists);
   const [memberships, setMemberships] = useState(initialMemberships);
   useEffect(() => setCreators(initialCreators), [initialCreators]);
+  useEffect(() => setTagOptions(initialTags ?? []), [initialTags]);
   useEffect(() => setListState(initialLists), [initialLists]);
   useEffect(() => setMemberships(initialMemberships), [initialMemberships]);
 
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [selectedTags, setSelectedTags] = useState<string[]>(
+    () => initialTagFilters?.tags ?? [],
+  );
+  const [tagMode, setTagMode] = useState<TagMatchMode>(
+    () => normalizeTagMatchMode(initialTagFilters?.tagMode),
+  );
+  const initialTagKey = (initialTagFilters?.tags ?? []).join(",");
+  const initialTagMode = normalizeTagMatchMode(initialTagFilters?.tagMode);
+  useEffect(() => {
+    setSelectedTags(initialTagKey ? initialTagKey.split(",") : []);
+    setTagMode(initialTagMode);
+  }, [initialTagKey, initialTagMode]);
   const [sortKey, setSortKey] = useState<DirectorySortKey>("outlier");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [layout, setLayout] = useState<"list" | "grid">("list");
@@ -214,14 +241,44 @@ export function CreatorsDirectory({
   const filtered = useMemo(() => {
     let rows = creators;
     if (typeFilter !== "all") rows = rows.filter((c) => c.type === typeFilter);
+    if (selectedTags.length > 0) {
+      rows = rows.filter((c) => itemMatchesTagTokens(c.tags, selectedTags, tagMode));
+    }
     const q = query.trim().toLowerCase();
     if (q) {
-      rows = rows.filter((c) =>
-        [c.name, c.handle, c.accountHandle, c.bio, c.type].join(" ").toLowerCase().includes(q),
-      );
+      rows = rows.filter((c) => {
+        const tagText = (c.tags ?? []).map((tag) => tag.name).join(" ");
+        return [c.name, c.handle, c.accountHandle, c.bio, c.type, tagText]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+      });
     }
     return sortDirectoryCreators(rows, sortKey, sortDir);
-  }, [creators, query, typeFilter, sortKey, sortDir]);
+  }, [creators, query, typeFilter, selectedTags, tagMode, sortKey, sortDir]);
+
+  function updateTagFilters(nextTags: string[], nextMode: TagMatchMode) {
+    setSelectedTags(nextTags);
+    setTagMode(nextMode);
+    const params = new URLSearchParams();
+    if (nextTags.length > 0) params.set("tags", nextTags.join(","));
+    if (nextTags.length > 0 && nextMode === "all") params.set("tagMode", "all");
+    const search = params.toString();
+    router.replace(search ? `/creators?${search}` : "/creators", { scroll: false });
+  }
+
+  function mergeAvailableTags(next: TagSummary[]) {
+    setTagOptions((current) => {
+      const seen = new Set(current.map((tag) => tag.id));
+      const merged = [...current];
+      for (const tag of next) {
+        if (seen.has(tag.id)) continue;
+        seen.add(tag.id);
+        merged.push({ ...tag, createdAt: new Date().toISOString(), creatorCount: 0, postCount: 0 });
+      }
+      return merged;
+    });
+  }
 
   const liveTracked = creators.filter((c) => c.enabled).length;
   const livePending = creators.filter((c) => c.pending).length;
@@ -508,7 +565,7 @@ export function CreatorsDirectory({
           <thead>
             <tr>
               {th("Creator", "name")}
-              <th>Type</th>
+              <th>Tags</th>
               {th("Followers", "followers")}
               {th("Posts", "posts")}
               {th("Median views", "median")}
@@ -553,7 +610,20 @@ export function CreatorsDirectory({
                   </span>
                 </td>
                 <td>
-                  <span className={`type-tag ${typeTagClass(c.type)}`}>{c.type}</span>
+                  <CreatorTagEditor
+                    creatorHandle={c.handle}
+                    creatorTags={c.tags ?? []}
+                    options={tagOptions}
+                    onTagsChange={(nextTags) => {
+                      setCreators((prev) =>
+                        prev.map((item) =>
+                          item.id === c.id ? { ...item, tags: nextTags } : item,
+                        ),
+                      );
+                      mergeAvailableTags(nextTags);
+                    }}
+                    onError={(message) => setToast(message)}
+                  />
                 </td>
                 <td className="num-cell">{c.pending ? "—" : fmtNum(c.followers)}</td>
                 <td className="num-cell">{c.postsTracked}</td>
@@ -689,7 +759,20 @@ export function CreatorsDirectory({
                 {!c.pending ? ` · ${fmtNum(c.followers)} followers` : ""}
               </div>
               <div className="creator-tags">
-                <span className={`type-tag ${typeTagClass(c.type)}`}>{c.type}</span>
+                <CreatorTagEditor
+                  creatorHandle={c.handle}
+                  creatorTags={c.tags ?? []}
+                  options={tagOptions}
+                  onTagsChange={(nextTags) => {
+                    setCreators((prev) =>
+                      prev.map((item) =>
+                        item.id === c.id ? { ...item, tags: nextTags } : item,
+                      ),
+                    );
+                    mergeAvailableTags(nextTags);
+                  }}
+                  onError={(message) => setToast(message)}
+                />
                 {c.pending ? <span className="pill amber">Pending first scrape</span> : null}
               </div>
             </div>
@@ -1017,13 +1100,23 @@ export function CreatorsDirectory({
         </div>
       </div>
 
+      <TagFilterPills
+        tags={tagOptions}
+        selected={selectedTags}
+        mode={tagMode}
+        onChange={updateTagFilters}
+        idPrefix="creators"
+        countKey="creatorCount"
+        label="Filter creators by tag"
+      />
+
       <div id="creators-results">
         {filtered.length === 0 ? (
           <div className="empty-state" id="creators-empty">
             <CreatorIcon name="users" size={30} />
             <h3>No creators found</h3>
-            <p>Try another search or type filter.</p>
-            {query || typeFilter !== "all" ? (
+            <p>Try another search or tag filter.</p>
+            {query || typeFilter !== "all" || selectedTags.length > 0 ? (
               <button
                 type="button"
                 className="btn sm"
@@ -1031,6 +1124,7 @@ export function CreatorsDirectory({
                 onClick={() => {
                   setQuery("");
                   setTypeFilter("all");
+                  updateTagFilters([], "any");
                 }}
               >
                 Clear filters
@@ -1091,6 +1185,7 @@ export function CreatorsDirectory({
       {addOpen ? (
         <AddCreatorModal
           creatorTypes={creatorTypes}
+          tagOptions={tagOptions}
           defaults={defaults}
           demoMode={demoMode}
           onClose={() => setAddOpen(false)}

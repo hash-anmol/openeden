@@ -17,6 +17,13 @@
       "breakpoints": true
     },
     {
+      "idx": 6,
+      "version": "7",
+      "when": 1798311475499,
+      "tag": "0002_multi_tags",
+      "breakpoints": true
+    },
+    {
       "idx": 2,
       "version": "7",
       "when": 1798309541924,

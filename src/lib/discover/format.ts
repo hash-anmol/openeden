@@ -1,6 +1,12 @@
 import { formatMultiple } from "@/lib/scoring";
 import { platformDisplayName } from "@/lib/adapters/registry";
 import { formatYouTubeDisplayUrl } from "@/lib/youtube/video";
+import {
+  TAG_COLORS,
+  isTagColor,
+  tagColorClass as paletteColorClass,
+  type TagColor,
+} from "@/lib/tags";
 
 export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -107,19 +113,46 @@ export function snapshotDateLabel(iso: string | Date): string {
   });
 }
 
-export function creatorTypeClass(type: string | null | undefined): string {
-  switch (type) {
-    case "GTM Engineer":
-      return "t-gtm";
-    case "Founder":
-      return "t-founder";
-    case "Content & Creative":
-      return "t-content";
-    case "AI & Automation":
-      return "t-ai";
-    default:
-      return "t-muted";
+export const LEGACY_CREATOR_TYPE_COLORS: Record<string, TagColor> = {
+  "gtm engineer": "green",
+  founder: "amber",
+  "content & creative": "blue",
+  "ai & automation": "purple",
+};
+
+const LEGACY_CREATOR_TYPE_CLASSES: Record<string, string> = {
+  "gtm engineer": "t-gtm",
+  founder: "t-founder",
+  "content & creative": "t-content",
+  "ai & automation": "t-ai",
+};
+
+export { paletteColorClass as tagColorClass, TAG_COLORS };
+
+export function legacyCreatorTypeClass(type: string | null | undefined): string {
+  const key = (type ?? "").trim().toLowerCase();
+  return LEGACY_CREATOR_TYPE_CLASSES[key] ?? "t-muted";
+}
+
+export function legacyCreatorTypeColor(type: string | null | undefined): TagColor | null {
+  const key = (type ?? "").trim().toLowerCase();
+  return LEGACY_CREATOR_TYPE_COLORS[key] ?? null;
+}
+
+export function creatorTypeClass(
+  type: string | null | undefined,
+  color?: string | null,
+): string {
+  if (typeof color === "string" && color.trim()) {
+    return paletteColorClass(color.trim().toLowerCase());
   }
+  const trimmed = (type ?? "").trim();
+  if (!trimmed) return "t-muted";
+  const key = trimmed.toLowerCase();
+  if (isTagColor(key)) return paletteColorClass(key);
+  const legacyColor = LEGACY_CREATOR_TYPE_COLORS[key];
+  if (legacyColor) return LEGACY_CREATOR_TYPE_CLASSES[key] ?? paletteColorClass(legacyColor);
+  return "t-muted";
 }
 
 export interface TextSegment {

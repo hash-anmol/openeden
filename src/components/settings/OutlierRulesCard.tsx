@@ -1,11 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import type { SettingsDraft } from "@/server/settings/types";
 import { PERCENTILE_OPTIONS } from "@/server/settings/rules";
 import { CardHead } from "./CardHead";
 import { Seg, Stepper } from "./Controls";
-import { SettingsIcon } from "./icons";
 import { formatCompactFollowerCeiling, formatMultiple } from "./helpers";
 
 export function OutlierRulesCard({
@@ -16,8 +14,6 @@ export function OutlierRulesCard({
   onChange: (patch: Partial<SettingsDraft>) => void;
 }) {
   const rules = draft.outlierRules;
-  const [newType, setNewType] = useState("");
-  const [typeError, setTypeError] = useState<string | null>(null);
 
   function updateRules(patch: Partial<SettingsDraft["outlierRules"]>) {
     onChange({ outlierRules: { ...rules, ...patch } });
@@ -44,45 +40,6 @@ export function OutlierRulesCard({
           label: `Top ${Math.round((1 - rules.allTimePercentile) * 10000) / 100}%`,
         },
       ];
-
-  function addType() {
-    const trimmed = newType.trim();
-    if (!trimmed) {
-      setTypeError("Enter a creator type name.");
-      return;
-    }
-    if (trimmed.length > 40) {
-      setTypeError("Creator types must be 40 characters or fewer.");
-      return;
-    }
-    if (draft.creatorTypes.some((type) => type.trim().toLowerCase() === trimmed.toLowerCase())) {
-      setTypeError(`"${trimmed}" is already in the list.`);
-      return;
-    }
-    if (draft.creatorTypes.length >= 20) {
-      setTypeError("Use 20 creator types or fewer.");
-      return;
-    }
-    onChange({ creatorTypes: [...draft.creatorTypes, trimmed] });
-    setNewType("");
-    setTypeError(null);
-  }
-
-  function renameType(index: number, value: string) {
-    const next = [...draft.creatorTypes];
-    next[index] = value;
-    onChange({ creatorTypes: next });
-    setTypeError(null);
-  }
-
-  function removeType(index: number) {
-    if (draft.creatorTypes.length <= 1) {
-      setTypeError("Keep at least one creator type.");
-      return;
-    }
-    onChange({ creatorTypes: draft.creatorTypes.filter((_, i) => i !== index) });
-    setTypeError(null);
-  }
 
   return (
     <section className="settings-card" id="set-outliers">
@@ -204,65 +161,12 @@ export function OutlierRulesCard({
 
       <div className="settings-subsection">
         <div className="settings-subhead">
-          <h3>Creator types</h3>
+          <h3>Creator tags</h3>
           <p>
-            Used by the Creators directory, creator profiles and onboarding. Rename a chip inline,
-            remove one, or add your own.
+            Creator types were replaced by flexible tags. Manage creator and post tags in the{" "}
+            <a href="#set-tags">Tags section</a> below.
           </p>
         </div>
-        <div className="settings-type-chips">
-          {draft.creatorTypes.map((type, index) => (
-            <div className="settings-type-chip" key={index}>
-              <input
-                aria-label={`Creator type ${index + 1}`}
-                value={type}
-                maxLength={40}
-                onChange={(event) => renameType(index, event.target.value)}
-              />
-              <button
-                type="button"
-                aria-label={`Remove ${type.trim() || "creator type"}`}
-                title={
-                  draft.creatorTypes.length <= 1
-                    ? "Keep at least one creator type"
-                    : `Remove ${type.trim() || "creator type"}`
-                }
-                disabled={draft.creatorTypes.length <= 1}
-                onClick={() => removeType(index)}
-              >
-                <SettingsIcon name="x" size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-        <form
-          className="settings-type-add"
-          onSubmit={(event) => {
-            event.preventDefault();
-            addType();
-          }}
-        >
-          <input
-            className="input"
-            aria-label="New creator type"
-            placeholder="Add creator type…"
-            value={newType}
-            maxLength={40}
-            onChange={(event) => {
-              setNewType(event.target.value);
-              setTypeError(null);
-            }}
-          />
-          <button type="submit" className="btn sm dark" disabled={!newType.trim()}>
-            <SettingsIcon name="plus" size={13} /> Add type
-          </button>
-        </form>
-        {typeError ? (
-          <div className="settings-inline-error" role="alert">
-            <SettingsIcon name="alert" size={13} />
-            {typeError}
-          </div>
-        ) : null}
       </div>
     </section>
   );

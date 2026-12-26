@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { DiscoverMeta, DiscoverPostDetail } from "@/lib/discover/types";
+import type { TagSummary } from "@/lib/tags";
+import { TagPicker, TagChip, tagSelectionsFromTags, tagsPayloadFromSelections } from "@/components/tags/TagPicker";
 import type { OutlierRules } from "@/lib/scoring";
 import {
   formatDateShort,
@@ -43,6 +46,7 @@ interface PostDetailModalProps {
   onToggleSaved: (postId: string, nextSaved: boolean) => Promise<boolean>;
   onSavedIdsLoaded: (ids: string[]) => void;
   onToast: (message: string) => void;
+  tagOptions?: TagSummary[];
 }
 
 function MetricCard({ label, value }: { label: string; value: number | null }) {
@@ -66,12 +70,78 @@ export function PostDetailModal({
   onToggleSaved,
   onSavedIdsLoaded,
   onToast,
+  tagOptions,
 }: PostDetailModalProps) {
+  const router = useRouter();
   const [showPicker, setShowPicker] = useState(false);
   const [embedLoaded, setEmbedLoaded] = useState(false);
   const [agentCopied, setAgentCopied] = useState(false);
+  const [postTags, setPostTags] = useState<TagSummary[]>(detail.tags ?? []);
+  const [editingTags, setEditingTags] = useState(false);
+  const [savingTags, setSavingTags] = useState(false);
+  const [knownTagOptions, setKnownTagOptions] = useState<TagSummary[]>(tagOptions ?? []);
   const closeRef = useRef<HTMLButtonElement>(null);
   const agentCopiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPostTags(detail.tags ?? []);
+    setEditingTags(false);
+  }, [detail.id, detail.tags]);
+
+  useEffect(() => {
+    if (tagOptions) setKnownTagOptions(tagOptions);
+  }, [tagOptions]);
+
+  const mergedTagOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: TagSummary[] = [];
+    for (const tag of [...(tagOptions ?? []), ...knownTagOptions]) {
+      if (seen.has(tag.id)) continue;
+      seen.add(tag.id);
+      merged.push(tag);
+    }
+    return merged;
+  }, [tagOptions, knownTagOptions]);
+
+  async function savePostTags(next: ReturnType<typeof tagSelectionsFromTags>) {
+    if (savingTags) return;
+    const previous = postTags;
+    const payload = tagsPayloadFromSelections(next);
+    setSavingTags(true);
+    try {
+      const response = await fetch(`/api/posts/${encodeURIComponent(detail.id)}/tags`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        tags?: TagSummary[];
+      };
+      if (!response.ok || !Array.isArray(data.tags)) {
+        throw new Error(data.error ?? "Could not update post tags.");
+      }
+      setPostTags(data.tags);
+      setKnownTagOptions((current) => {
+        const seen = new Set(current.map((tag) => tag.id));
+        const merged = [...current];
+        for (const tag of data.tags ?? []) {
+          if (!seen.has(tag.id)) {
+            seen.add(tag.id);
+            merged.push(tag);
+          }
+        }
+        return merged;
+      });
+      onToast("Post tags updated");
+      router.refresh();
+    } catch (error) {
+      setPostTags(previous);
+      onToast(error instanceof Error && error.message ? error.message : "Could not update post tags.");
+    } finally {
+      setSavingTags(false);
+    }
+  }
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -568,6 +638,53 @@ export function PostDetailModal({
                 </>
               )}
 
+              <div className="pd-side-title">Tags</div>
+              <div id="pd-tags-editor">
+                {!editingTags ? (
+                  <div className="pd-tags-row">
+                    {postTags.map((tag) => (
+                      <TagChip key={tag.id} tag={tag} readOnly />
+                    ))}
+                    <button
+                      type="button"
+                      className="tag-edit-btn"
+                      id="pd-edit-tags"
+                      onClick={() => setEditingTags(true)}
+                    >
+                      <DIcon name="plus" size={12} />
+                      {postTags.length === 0 ? "Add tags" : "Edit"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="pd-tags-row">
+                    {postTags
+                      .filter((tag) => tag.source === "ai")
+                      .map((tag) => (
+                        <TagChip key={tag.id} tag={tag} readOnly />
+                      ))}
+                    <TagPicker
+                      id="pd-tag-picker"
+                      value={tagSelectionsFromTags(postTags, ["user"])}
+                      options={tagOptions ? mergedTagOptions : undefined}
+                      onChange={(next) => void savePostTags(next)}
+                      disabled={savingTags}
+                      placeholder="Add or create a tag…"
+                      ariaLabel="Post tags"
+                      compact
+                    />
+                    <button
+                      type="button"
+                      className="btn xs"
+                      id="pd-tags-done"
+                      disabled={savingTags}
+                      onClick={() => setEditingTags(false)}
+                    >
+                      {savingTags ? "Saving…" : "Done"}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="pd-side-title">Creator</div>
               <Link
                 href={creatorHref}
@@ -588,6 +705,13 @@ export function PostDetailModal({
                   </span>
                 </span>
               </Link>
+              {(creator.tags ?? []).length > 0 ? (
+                <div className="pd-tags-row pd-creator-tags">
+                  {(creator.tags ?? []).map((tag) => (
+                    <TagChip key={tag.id} tag={tag} readOnly />
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

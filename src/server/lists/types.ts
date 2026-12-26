@@ -1,3 +1,5 @@
+import type { TagSummary } from "@/lib/tags";
+
 export type ListKind = "creators" | "posts";
 
 export interface ListApiItem {
@@ -40,6 +42,7 @@ export interface ListCreatorView extends CreatorOption {
   postCount: number;
   medianViews: number | null;
   bestMultiple: number | null;
+  tags: TagSummary[];
 }
 
 export interface ListPostMedia {
@@ -72,6 +75,7 @@ export interface ListPostView {
   medianViews: number | null;
   multiple: number | null;
   percentile: number | null;
+  tags: TagSummary[];
 }
 
 export interface ListDetailView extends ListSummaryView {

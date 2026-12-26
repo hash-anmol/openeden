@@ -10,6 +10,11 @@ import {
   percentileLabel,
 } from "@/lib/discover/format";
 import {
+  itemMatchesTagTokens,
+  normalizeTagMatchMode,
+  parseTagFilterTokens,
+} from "@/lib/tags";
+import {
   ALL_PLATFORMS,
   DEFAULT_DISCOVER_PARAMS,
   DISCOVER_MAX_LIMIT,
@@ -176,6 +181,14 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
   const minOutlier = parsePositiveNumber(readString(input, "minOutlier"));
   const postRaw = readString(input, "post");
   const post = postRaw && postRaw.trim() ? postRaw.trim().slice(0, 128) : null;
+  const tagsRaw = input.tags ?? input.tag;
+  const tags = parseTagFilterTokens(tagsRaw);
+  const tagMode = normalizeTagMatchMode(
+    readString(input, "tagMode") ??
+      readString(input, "tagMatch") ??
+      readString(input, "tagMatchMode") ??
+      readString(input, "match"),
+  );
 
   const included = readString(input, "replies") ?? readString(input, "includeReplies");
 
@@ -194,6 +207,8 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
     layout,
     limit: parseLimit(readString(input, "limit")),
     post,
+    tags,
+    tagMode,
   };
 }
 
@@ -223,6 +238,8 @@ export function buildDiscoverSearch(params: DiscoverParams): string {
     search.set("limit", String(params.limit));
   }
   if (params.post) search.set("post", params.post);
+  if (params.tags.length > 0) search.set("tags", params.tags.join(","));
+  if (params.tagMode !== "any") search.set("tagMode", params.tagMode);
   const text = search.toString();
   return text ? `?${text}` : "";
 }
@@ -237,6 +254,7 @@ export function countActiveFilters(params: DiscoverParams): number {
   if (params.minOutlier !== null) count += 1;
   if (params.pctTop !== null) count += 1;
   if (params.withinDays !== null) count += 1;
+  if (params.tags.length > 0) count += 1;
   return count;
 }
 
@@ -330,6 +348,8 @@ export interface DiscoverFilterablePost {
   saved: boolean;
   url?: string | null;
   accountId?: string | null;
+  tags?: Array<{ id: string; name: string; slug: string }>;
+  creatorTags?: string[];
 }
 
 export function matchesSearchTokens(
@@ -405,6 +425,7 @@ export function passesDiscoverFilters(
   if (!params.platforms.includes(post.platform as DiscoverPlatform)) return false;
   if (!matchesPostFormat(post, params.format)) return false;
   if (!matchesSearchTokens(post, params.q)) return false;
+  if (!itemMatchesTagTokens(post.tags, params.tags, params.tagMode)) return false;
 
   const flags = categoryFlagsForPost(
     {

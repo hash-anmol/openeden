@@ -309,6 +309,7 @@ describe("YouTube detail modal rendering", () => {
           percentile: 0.9995,
           eligible: true,
           saved: false,
+          tags: [],
           creator: {
             id: "creator-1",
             name: "Creator Studio",
@@ -318,6 +319,7 @@ describe("YouTube detail modal rendering", () => {
             followers: 2500,
             verified: true,
             medianViews: 11000,
+            tags: [],
           },
           origin: "local",
           baseline: {

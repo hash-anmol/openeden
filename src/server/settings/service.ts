@@ -17,6 +17,7 @@ import { getScrapingGuardrails } from "@/server/scraping/guardrails";
 import { listPublicApifyAccounts } from "@/server/scraping/apify-accounts";
 import { budgetWindow } from "@/lib/scraping/budget-math";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
+import { listWorkspaceTagsWithUsage } from "@/server/tags/load";
 import {
   providerConnections,
   workspaceSettings,
@@ -204,6 +205,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     youtube,
     guardrails,
     accounts,
+    tags,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -241,6 +243,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     getPublicYouTubeSettings(input.workspaceId),
     getScrapingGuardrails(input.workspaceId, now),
     listPublicApifyAccounts(input.workspaceId, { now }),
+    listWorkspaceTagsWithUsage(input.workspaceId),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -303,6 +306,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       demoMode: settingsRow.demoMode,
     },
     settings: buildSettingsView(settingsRow, capUsd),
+    tags,
     platforms,
     connection: toPublicConnection(connectionRow),
     accounts,

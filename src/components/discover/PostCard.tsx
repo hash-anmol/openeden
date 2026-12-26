@@ -15,6 +15,7 @@ import {
   relativeTime,
 } from "@/lib/discover/format";
 import { categoryFlagsForPost } from "@/lib/discover/filters";
+import { tagColorClass } from "@/lib/tags";
 import { MediaBlock } from "@/components/discover/MediaBlock";
 import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
 import { platformTooltip } from "@/lib/discover/format";
@@ -167,11 +168,22 @@ export function PostCard({
             {isNewsletter && post.author ? ` · ${post.author}` : ""}
             {post.kind === "quote" ? " · quoted" : ""}
           </div>
-          {creator.type ? (
+          {(creator.tags ?? []).length > 0 || creator.type ? (
             <div className="post-type-row">
-              <span className={`type-tag card-type ${creatorTypeClass(creator.type)}`}>
-                {creator.type}
-              </span>
+              {(creator.tags ?? []).length > 0 ? (
+                (creator.tags ?? []).slice(0, 3).map((tag) => (
+                  <span
+                    key={tag.id}
+                    className={`type-tag card-type ${tagColorClass(tag.color)}`}
+                  >
+                    {tag.name}
+                  </span>
+                ))
+              ) : (
+                <span className={`type-tag card-type ${creatorTypeClass(creator.type)}`}>
+                  {creator.type}
+                </span>
+              )}
             </div>
           ) : null}
         </div>
@@ -237,6 +249,15 @@ export function PostCard({
       ) : (
         <>
           <PostText text={post.text} />
+          {(post.tags ?? []).length > 0 ? (
+            <div className="post-tag-row">
+              {(post.tags ?? []).slice(0, 4).map((tag) => (
+                <span key={tag.id} className={`type-tag card-type ${tagColorClass(tag.color)}`}>
+                  {tag.name}
+                </span>
+              ))}
+            </div>
+          ) : null}
           {post.media ? <MediaBlock media={post.media} /> : null}
           <div className="post-foot">
             <span className="metric" title={`${formatNumber(post.likes)} likes`}>

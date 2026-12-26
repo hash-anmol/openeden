@@ -1,4 +1,5 @@
 import type { OutlierRules } from "@/lib/scoring";
+import type { TagMatchMode, TagSummary, TagView } from "@/lib/tags";
 
 export type DiscoverCategory =
   | "all"
@@ -39,6 +40,8 @@ export interface DiscoverParams {
   layout: DiscoverLayout;
   limit: number;
   post: string | null;
+  tags: string[];
+  tagMode: TagMatchMode;
 }
 
 export const DISCOVER_PAGE_SIZE = 36;
@@ -59,6 +62,8 @@ export const DEFAULT_DISCOVER_PARAMS: DiscoverParams = {
   layout: "masonry",
   limit: DISCOVER_PAGE_SIZE,
   post: null,
+  tags: [],
+  tagMode: "any",
 };
 
 export interface DiscoverMedia {
@@ -75,6 +80,7 @@ export interface DiscoverCreator {
   followers: number;
   verified: boolean;
   medianViews: number | null;
+  tags: TagSummary[];
 }
 
 export interface DiscoverPostView {
@@ -88,8 +94,6 @@ export interface DiscoverPostView {
   durationSeconds: number | null;
   mediaKind: string | null;
   text: string;
-  title?: string | null;
-  thumbnailUrl?: string | null;
   subtitle?: string | null;
   excerpt?: string | null;
   author?: string | null;
@@ -108,6 +112,7 @@ export interface DiscoverPostView {
   percentile: number | null;
   eligible: boolean;
   saved: boolean;
+  tags: TagSummary[];
   creator: DiscoverCreator;
 }
 
@@ -155,6 +160,7 @@ export interface DiscoverData {
   savedPostIds: string[];
   detail: DiscoverPostDetail | null;
   meta: DiscoverMeta;
+  tags: TagView[];
 }
 
 export interface DiscoverListOption {

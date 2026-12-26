@@ -14,7 +14,6 @@ export function draftFromSettings(settings: SettingsView): SettingsDraft {
     includeReplies: settings.includeReplies,
     includeReposts: settings.includeReposts,
     outlierRules: { ...settings.outlierRules },
-    creatorTypes: [...settings.creatorTypes],
   };
 }
 
