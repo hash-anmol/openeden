@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { GuardrailsSnapshot } from "@/lib/scraping/types";
 import type {
   ActorOverrideMap,
   LibrarySettingsView,
@@ -15,6 +16,7 @@ import { DEFAULT_CREATOR_TYPES, DEFAULT_OUTLIER_RULES } from "@/server/settings/
 import { AccountCard } from "./AccountCard";
 import { ApifyCard } from "./ApifyCard";
 import { LibraryCard } from "./LibraryCard";
+import { GuardrailsCard } from "./GuardrailsCard";
 import { OutlierRulesCard } from "./OutlierRulesCard";
 import { PlatformsCard } from "./PlatformsCard";
 import { ScheduleCard } from "./ScheduleCard";
@@ -222,6 +224,21 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     }));
   }
 
+  function handleGuardrailsChange(next: GuardrailsSnapshot) {
+    setSnap((prev) => ({
+      ...prev,
+      guardrails: next,
+      settings: {
+        ...prev.settings,
+        dailyBudgetCapUsd: next.dailyBudgetCapUsd,
+        scrapingPaused: next.paused,
+        scrapingPausedAt: next.pausedAt,
+        scrapingPauseReason: next.pauseReason,
+        cacheDedupTtlHours: next.cacheDedupTtlHours,
+      },
+    }));
+  }
+
   function handleWorkspaceNameChange(name: string) {
     setSnap((prev) => ({ ...prev, workspace: { ...prev.workspace, name } }));
   }
@@ -257,6 +274,11 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
             onSetActor={handleSetActor}
           />
           <ScheduleCard draft={draft} onChange={patchDraft} />
+          <GuardrailsCard
+            guardrails={snap.guardrails}
+            onGuardrailsChange={handleGuardrailsChange}
+            notify={notify}
+          />
           <OutlierRulesCard draft={draft} onChange={patchDraft} />
           <ApifyCard
             connection={snap.connection}

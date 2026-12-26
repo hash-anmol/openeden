@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "@/lib/db";
-import { budgetWindow, roundUsd, withinBudget } from "@/lib/scraping/budget-math";
+import {
+  budgetWindow,
+  dailyBudgetWindow,
+  roundUsd,
+  withinBudget,
+} from "@/lib/scraping/budget-math";
 import { DEFAULT_BUDGET_CAP_USD } from "@/lib/scraping/constants";
-import { BudgetCapError } from "./errors";
+import { BudgetCapError, DailyBudgetCapError } from "./errors";
 
 export interface BudgetStatus {
   capUsd: number;
@@ -11,6 +16,11 @@ export interface BudgetStatus {
   remainingUsd: number;
   periodStart: string;
   periodEnd: string;
+  dailyCapUsd: number | null;
+  dailyUsedUsd: number;
+  dailyRemainingUsd: number | null;
+  dailyPeriodStart: string;
+  dailyPeriodEnd: string;
 }
 
 export interface ReserveBudgetInput {
@@ -106,6 +116,35 @@ async function sumUsageInPeriod(
   return Number(res.rows[0]?.total ?? 0);
 }
 
+async function resolveDailyCapUsd(
+  client: PoolClient,
+  workspaceId: string,
+): Promise<number | null> {
+  const res = await client.query(
+    "select daily_budget_cap_usd from workspace_settings where workspace_id = $1 limit 1",
+    [workspaceId],
+  );
+  const raw = res.rows[0]?.daily_budget_cap_usd;
+  if (raw === null || raw === undefined) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+async function sumDailyUsage(
+  client: PoolClient,
+  workspaceId: string,
+  now: Date,
+): Promise<number> {
+  const { start, end } = dailyBudgetWindow(now);
+  const res = await client.query(
+    `select coalesce(sum(amount_usd), 0)::text as total
+       from usage_events
+      where workspace_id = $1 and created_at >= $2 and created_at < $3`,
+    [workspaceId, start.toISOString(), end.toISOString()],
+  );
+  return Number(res.rows[0]?.total ?? 0);
+}
+
 export async function getBudgetStatus(
   workspaceId: string,
   opts?: { now?: Date; capUsd?: number },
@@ -116,12 +155,21 @@ export async function getBudgetStatus(
   try {
     const capUsd = await resolveCapUsd(client, workspaceId, opts?.capUsd);
     const usedUsd = await sumUsageInPeriod(client, workspaceId, now);
+    const dailyCapUsd = await resolveDailyCapUsd(client, workspaceId);
+    const dailyUsedUsd = await sumDailyUsage(client, workspaceId, now);
+    const dailyWindow = dailyBudgetWindow(now);
     return {
       capUsd,
       usedUsd: roundUsd(usedUsd, 6),
       remainingUsd: roundUsd(Math.max(0, capUsd - usedUsd), 6),
       periodStart: start.toISOString(),
       periodEnd: end.toISOString(),
+      dailyCapUsd,
+      dailyUsedUsd: roundUsd(dailyUsedUsd, 6),
+      dailyRemainingUsd:
+        dailyCapUsd === null ? null : roundUsd(Math.max(0, dailyCapUsd - dailyUsedUsd), 6),
+      dailyPeriodStart: dailyWindow.start.toISOString(),
+      dailyPeriodEnd: dailyWindow.end.toISOString(),
     };
   } finally {
     client.release();
@@ -163,6 +211,13 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<ReserveB
     const currentUsed = await sumUsageInPeriod(client, input.workspaceId, now);
     if (!withinBudget(currentUsed, amountUsd, capUsd)) {
       throw new BudgetCapError(roundUsd(currentUsed, 6), capUsd, amountUsd);
+    }
+    const dailyCapUsd = await resolveDailyCapUsd(client, input.workspaceId);
+    if (dailyCapUsd !== null) {
+      const dailyUsed = await sumDailyUsage(client, input.workspaceId, now);
+      if (!withinBudget(dailyUsed, amountUsd, dailyCapUsd)) {
+        throw new DailyBudgetCapError(roundUsd(dailyUsed, 6), dailyCapUsd, amountUsd);
+      }
     }
 
     const eventId = `ue-${randomUUID()}`;

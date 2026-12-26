@@ -20,7 +20,9 @@ export function TrackingFields({
     ? [...MAX_POSTS_OPTIONS]
     : [...MAX_POSTS_OPTIONS, draft.maxPosts].sort((a, b) => a - b);
 
-  const toggle = (key: "enabled" | "includeReplies" | "includeReposts" | "excludeFromFeed") => (
+  const toggle = (
+    key: "enabled" | "includeReplies" | "includeReposts" | "excludeFromFeed" | "pinActive",
+  ) => (
     <button
       type="button"
       className={`toggle ${draft[key] ? "on" : ""}`}
@@ -33,7 +35,9 @@ export function TrackingFields({
             ? "Include replies"
             : key === "includeReposts"
               ? "Include reposts"
-              : "Hide from Discover"
+              : key === "pinActive"
+                ? "Pin active (ignore inactivity backoff)"
+                : "Hide from Discover"
       }
       onClick={() => onChange({ [key]: !draft[key] })}
     >
@@ -71,6 +75,17 @@ export function TrackingFields({
             ))}
           </div>
         </div>
+      </div>
+
+      <div className="form-row">
+        <div>
+          <div className="form-label">Pin active</div>
+          <div className="form-help">
+            Override inactivity backoff so this creator keeps the normal cadence even after empty
+            runs.
+          </div>
+        </div>
+        <div className="form-control">{toggle("pinActive")}</div>
       </div>
 
       <div className="form-row">

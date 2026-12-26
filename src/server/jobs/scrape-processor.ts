@@ -13,6 +13,7 @@ import type { NormalizedDatasetItem, Platform } from "@/lib/adapters/types";
 import { buildDemoDatasetItems } from "@/lib/scraping/demo-dataset";
 import { formatDurationMs } from "@/lib/scraping/format";
 import {
+  DEFAULT_CACHE_DEDUP_TTL_HOURS,
   DEMO_RUN_COST_USD,
   MAX_WORKSPACE_CONCURRENT_RUNS,
   STEP_NAMES,
@@ -26,7 +27,6 @@ import {
   type ScrapeCaps,
   type ScrapeTarget,
 } from "@/lib/scraping/run-plan";
-import { nextDailyRunAt } from "@/lib/scraping/time";
 import type { PublicRun, RunLog, RunLogEntry, RunStep, ScrapeKind } from "@/lib/scraping/types";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import { BudgetCapError } from "@/server/scraping/errors";
@@ -38,6 +38,16 @@ import {
 } from "@/server/scraping/settings";
 import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
 import { loadAccountWatermarks, type AccountWatermarkState } from "@/server/scraping/watermarks";
+import {
+  findFreshCachedBackfillTargets,
+  type CacheHit,
+} from "@/server/scraping/cache-dedup";
+import {
+  getOpenCircuitPlatforms,
+  recordPlatformSuccess,
+  recordPlatformTransientFailure,
+} from "@/server/scraping/circuit-breaker";
+import { applyScrapeFailure, applyScrapeSuccess } from "@/server/scraping/scheduling";
 import { enqueue, QUEUE } from "./queue";
 import { getYouTubeRuntimeConfig } from "@/server/youtube/settings";
 import { fetchYouTubeTier1Items, type YouTubeTier1Result } from "@/server/youtube/tier1";
@@ -426,6 +436,13 @@ export async function processScrapeRun(
   let platformRuns: PlatformRunState[] = [];
   let plannedConfigIds: string[] = [];
   let runSettings: WorkspaceSettingsRecord | null = null;
+  let cacheSkippedHits: CacheHit[] = [];
+  let cacheSkippedConfigIds: string[] = [];
+  let cacheTtlHoursUsed = DEFAULT_CACHE_DEDUP_TTL_HOURS;
+  const platformCircuitSkipped: string[] = [];
+  let createdByAccountMap: Record<string, number> = {};
+  const plannedAccountByConfig = new Map<string, string>();
+  const plannedPlatformByConfig = new Map<string, string>();
 
   const markStep = (name: string, status: RunStep["status"], detail?: string) => {
     const idx = steps.findIndex((s) => s.name === name);
@@ -475,6 +492,19 @@ export async function processScrapeRun(
     const finished = nowFn();
     const durationMs = Math.max(0, finished.getTime() - startedAt.getTime());
     const skippedDuplicates = params.skippedDuplicates ?? 0;
+    if (cacheSkippedHits.length) {
+      addLog(
+        "ok",
+        `Cache dedup · skipped paid backfill for ${cacheSkippedHits.length} creator(s) within ${cacheTtlHoursUsed}h TTL (existing rows preserved)`,
+      );
+    }
+    let finalNote = params.note ?? null;
+    if (cacheSkippedHits.length) {
+      const cacheNote = `Skipped paid backfill for ${cacheSkippedHits.length} creator${
+        cacheSkippedHits.length === 1 ? "" : "s"
+      } — fresh cached posts within ${cacheTtlHoursUsed}h TTL`;
+      finalNote = finalNote ? `${cacheNote} · ${finalNote}` : cacheNote;
+    }
     if (params.status === "failed") {
       addLog("error", `Run failed · ${params.error ?? "Unknown error"}`);
     } else {
@@ -500,7 +530,7 @@ export async function processScrapeRun(
       reservedUsd,
       contributedCount: params.contributedCount,
       error: params.error ?? null,
-      note: params.note ?? null,
+      note: finalNote,
       steps,
       logs,
       actor: params.actor,
@@ -523,10 +553,37 @@ export async function processScrapeRun(
       ),
     );
     const succeededSet = new Set(succeededIds);
-    const failedMap = new Map<string, string>();
+
+    const cachedOutcomes = cacheSkippedConfigIds
+      .filter((configId) => !succeededSet.has(configId))
+      .map((configId) => ({ configId, newPosts: 0, cacheSkip: true }));
+    const successOutcomes = [
+      ...succeededIds.map((configId) => ({
+        configId,
+        newPosts:
+          createdByAccountMap[plannedAccountByConfig.get(configId) ?? ""] ?? 0,
+      })),
+      ...cachedOutcomes,
+    ];
+    if (successOutcomes.length) {
+      await applyScrapeSuccess({
+        workspaceId,
+        outcomes: successOutcomes,
+        finished,
+        timezone: runSettings?.timezone ?? "UTC",
+        dailyTime: runSettings?.dailyTime ?? "06:00",
+      }).catch(() => undefined);
+    }
+
+    const failedDetails = new Map<string, { error: string; platform: string }>();
     if (params.failedTargets) {
       for (const item of params.failedTargets) {
-        if (!succeededSet.has(item.configId)) failedMap.set(item.configId, item.error);
+        if (!succeededSet.has(item.configId)) {
+          failedDetails.set(item.configId, {
+            error: item.error,
+            platform: plannedPlatformByConfig.get(item.configId) ?? "x",
+          });
+        }
       }
     } else {
       for (const entry of platformRuns) {
@@ -534,42 +591,71 @@ export async function processScrapeRun(
         const entryError = entry.error ?? params.error ?? "Scrape target failed";
         for (const target of entry.targets) {
           if (!succeededSet.has(String(target.configId))) {
-            failedMap.set(String(target.configId), entryError);
+            failedDetails.set(String(target.configId), {
+              error: entryError,
+              platform: entry.platform,
+            });
           }
         }
       }
-      if (params.status === "failed" && failedMap.size === 0) {
+      if (params.status === "failed" && failedDetails.size === 0) {
         const fallbackError = params.error ?? "Run failed";
         for (const configId of plannedConfigIds) {
-          if (!succeededSet.has(configId)) failedMap.set(configId, fallbackError);
+          if (!succeededSet.has(configId)) {
+            failedDetails.set(configId, {
+              error: fallbackError,
+              platform: plannedPlatformByConfig.get(configId) ?? "x",
+            });
+          }
         }
       }
     }
-    if (succeededIds.length) {
-      const nextSchedule = nextDailyRunAt(
-        runSettings?.dailyTime ?? "06:00",
-        runSettings?.timezone ?? "UTC",
+    const failureInputs = Array.from(failedDetails.entries())
+      .filter(([configId]) => !succeededSet.has(configId))
+      .map(([configId, detail]) => ({
+        configId,
+        platform: detail.platform,
+        error: detail.error,
+      }));
+    if (failureInputs.length) {
+      const applied = await applyScrapeFailure({
+        workspaceId,
+        failures: failureInputs,
         finished,
+      }).catch(() => []);
+      const failedPlatformSet = new Set(failureInputs.map((item) => item.platform));
+      const transientByPlatform = new Map<string, string>();
+      for (const item of applied) {
+        if (item.decision.kind === "transient") {
+          transientByPlatform.set(item.platform, item.decision.message);
+        }
+      }
+      for (const [platform, errorMessage] of transientByPlatform) {
+        await recordPlatformTransientFailure(
+          workspaceId,
+          platform as Platform,
+          errorMessage,
+          { now: finished },
+        ).catch(() => undefined);
+      }
+      const succeededPlatforms = new Set(
+        platformRuns
+          .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+          .map((entry) => entry.platform),
       );
-      await pool
-        .query(
-          `update tracking_configs
-              set last_run_at = $1, last_error = null, next_run_at = $2, updated_at = $1
-            where workspace_id = $3 and id = any($4::text[])`,
-          [finished.toISOString(), nextSchedule.toISOString(), workspaceId, succeededIds],
-        )
-        .catch(() => undefined);
-    }
-    for (const [configId, error] of failedMap) {
-      if (succeededSet.has(configId)) continue;
-      await pool
-        .query(
-          `update tracking_configs
-              set last_error = $1, updated_at = $2
-            where workspace_id = $3 and id = $4`,
-          [sanitizeError(error), finished.toISOString(), workspaceId, configId],
-        )
-        .catch(() => undefined);
+      for (const platform of succeededPlatforms) {
+        if (failedPlatformSet.has(platform)) continue;
+        await recordPlatformSuccess(workspaceId, platform, finished).catch(() => undefined);
+      }
+    } else {
+      const succeededPlatforms = new Set(
+        platformRuns
+          .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+          .map((entry) => entry.platform),
+      );
+      for (const platform of succeededPlatforms) {
+        await recordPlatformSuccess(workspaceId, platform, finished).catch(() => undefined);
+      }
     }
     return {
       runId,
@@ -591,14 +677,118 @@ export async function processScrapeRun(
       now: nowFn(),
     });
     runSettings = settings;
-    plannedConfigIds = plan.platforms.flatMap((entry) =>
-      entry.targets.map((target) => String(target.configId)),
-    );
-    const plannedZeros = plannedPlatformMap(plan);
     const targetAccountIds = plan.platforms.flatMap((entry) =>
       entry.targets.map((target) => target.accountId),
     );
     const watermarks = await loadAccountWatermarks(targetAccountIds);
+
+    const workspaceDemoPre = settings.demoMode || isDemoMode() || connection.status === "demo";
+    if (settings.scrapingPaused && !workspaceDemoPre) {
+      markStep("Reserve budget", "failed", "Scraping paused");
+      addLog(
+        "error",
+        "All scraping is paused — run stopped before any paid actor was started (no spend).",
+      );
+      await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+      return await finalize({
+        status: "failed",
+        error: "All scraping is paused. Resume scraping in Settings → Scraping.",
+        creators: 0,
+        postsScanned: 0,
+        postsNew: 0,
+        postsByPlatform: {},
+        costUsd: 0,
+        contributedCount: 0,
+      });
+    }
+
+    const openCircuits = await getOpenCircuitPlatforms(workspaceId, nowFn()).catch(
+      () => new Set<Platform>(),
+    );
+    if (openCircuits.size) {
+      const kept = [];
+      for (const entry of plan.platforms) {
+        if (openCircuits.has(entry.platform)) {
+          platformCircuitSkipped.push(entry.platform);
+          addLog(
+            "warn",
+            `Platform ${entry.platform} circuit breaker is open — skipping during cooldown`,
+          );
+        } else {
+          kept.push(entry);
+        }
+      }
+      plan.platforms = kept;
+      plan.creatorsCount = kept.reduce((sum, entry) => sum + entry.targets.length, 0);
+      plan.reserveUsd = roundUsd(
+        kept.reduce((sum, entry) => sum + entry.reserveUsd, 0),
+        6,
+      );
+    }
+
+    const cacheTtlHours = settings.cacheDedupTtlHours ?? DEFAULT_CACHE_DEDUP_TTL_HOURS;
+    const backfillTargets = plan.platforms.flatMap((entry) =>
+      entry.targets
+        .filter((target) => {
+          if ((target.scrapeKind ?? entry.scrapeKind) !== "backfill") return false;
+          const watermark = watermarks.get(target.accountId);
+          if (!watermark?.since) return true;
+          // Posts exist locally but this account has never been scraped through
+          // Apify (last_scraped_at is null): treat it as an initial backfill.
+          return watermark.lastScrapedAt === null;
+        })
+        .map((target) => ({
+          configId: String(target.configId),
+          accountId: target.accountId,
+          platform: entry.platform,
+          handle: target.handle,
+          targetHandle: target.handle,
+          accountHandle: target.handle,
+        })),
+    );
+    if (backfillTargets.length) {
+      const cacheHits = await findFreshCachedBackfillTargets({
+        workspaceId,
+        targets: backfillTargets,
+        ttlHours: cacheTtlHours,
+        now: nowFn(),
+      }).catch(() => new Map());
+      if (cacheHits.size) {
+        cacheSkippedHits = Array.from(cacheHits.values());
+        cacheSkippedConfigIds = cacheSkippedHits.map((hit) => hit.configId);
+        cacheTtlHoursUsed = cacheTtlHours;
+        for (const hit of cacheSkippedHits) {
+          addLog(
+            "info",
+            `Cache hit · @${hit.handle} (${hit.platform}) · ${hit.cachedCount} fresh post${
+              hit.cachedCount === 1 ? "" : "s"
+            } within ${cacheTtlHours}h TTL · skipping paid backfill (${hit.scope} cache)`,
+          );
+        }
+        plan.platforms = plan.platforms
+          .map((entry) => ({
+            ...entry,
+            targets: entry.targets.filter((target) => !cacheHits.has(String(target.configId))),
+          }))
+          .filter((entry) => entry.targets.length > 0);
+        plan.creatorsCount = plan.platforms.reduce((sum, entry) => sum + entry.targets.length, 0);
+        plan.reserveUsd = roundUsd(
+          plan.platforms.reduce((sum, entry) => sum + entry.reserveUsd, 0),
+          6,
+        );
+      }
+    }
+
+    plannedConfigIds = plan.platforms.flatMap((entry) =>
+      entry.targets.map((target) => String(target.configId)),
+    );
+    for (const entry of plan.platforms) {
+      for (const target of entry.targets) {
+        plannedAccountByConfig.set(String(target.configId), target.accountId);
+        plannedPlatformByConfig.set(String(target.configId), entry.platform);
+      }
+    }
+    const plannedZeros = plannedPlatformMap(plan);
     const batches = buildScrapeBatches(plan.platforms, watermarks, {
       caps: settings.scrapeCaps,
     });
@@ -606,8 +796,16 @@ export async function processScrapeRun(
       batches.reduce((sum, batch) => sum + batch.reserveUsd, 0),
       6,
     );
+    const filteredPlanReserve = roundUsd(
+      plan.platforms.reduce(
+        (sum, entry) =>
+          sum + estimatePlatformReserveUsd(entry.platform, entry.targets, undefined, entry.actor),
+        0,
+      ),
+      6,
+    );
     const effectivePlanReserveUsd = roundUsd(
-      Math.max(plan.reserveUsd, batchReserveTotal),
+      Math.max(filteredPlanReserve, batchReserveTotal),
       6,
     );
     let client: ApifyClient | null = null;
@@ -715,13 +913,39 @@ export async function processScrapeRun(
       await flush({ creators: plan.creatorsCount, postsByPlatform: plannedZeros });
 
       if (plan.creatorsCount === 0) {
-        markStep("Reserve budget", "done");
+        const skippedDetail =
+          cacheSkippedHits.length > 0
+            ? "Skipped — fresh cache hit"
+            : platformCircuitSkipped.length > 0
+              ? "Skipped — circuit breaker open"
+              : undefined;
+        markStep("Reserve budget", "done", skippedDetail);
         for (const name of STEP_NAMES) {
-          if (name !== "Reserve budget") markStep(name, "done");
+          if (name !== "Reserve budget") markStep(name, "done", skippedDetail);
         }
-        addLog("info", "No enabled platforms or tracked creators configured — nothing to scrape");
+        if (cacheSkippedHits.length > 0) {
+          addLog(
+            "info",
+            `Skipped paid backfill for ${cacheSkippedHits.length} creator${
+              cacheSkippedHits.length === 1 ? "" : "s"
+            } — fresh cached posts within ${cacheTtlHours}h TTL (no actor launched, no spend)`,
+          );
+        } else if (platformCircuitSkipped.length > 0) {
+          addLog(
+            "warn",
+            `Skipped ${platformCircuitSkipped.join(", ")} — platform circuit breaker is open`,
+          );
+        } else {
+          addLog("info", "No enabled platforms or tracked creators configured — nothing to scrape");
+        }
+        const circuitOnlySkipped =
+          platformCircuitSkipped.length > 0 && cacheSkippedHits.length === 0;
         return await finalize({
-          status: "succeeded",
+          status: circuitOnlySkipped ? "partial" : "succeeded",
+          error: null,
+          note: circuitOnlySkipped
+            ? `Skipped ${platformCircuitSkipped.join(", ")} — platform circuit breaker open (cooldown)`
+            : null,
           creators: 0,
           postsScanned: 0,
           postsNew: 0,
@@ -1220,6 +1444,7 @@ export async function processScrapeRun(
       updated: 0,
       skippedDuplicates: 0,
       warnings: 0,
+      createdByAccount: {},
       byPlatform: {},
     };
     if (normalized.length > 0) {
@@ -1242,6 +1467,7 @@ export async function processScrapeRun(
     }
 
     upsertResult.skippedDuplicates += preFilterSkippedDuplicates;
+    createdByAccountMap = upsertResult.createdByAccount ?? {};
     const postsByPlatform: Record<string, number> = { ...plannedZeros };
     for (const [platform, counts] of Object.entries(upsertResult.byPlatform)) {
       postsByPlatform[platform] = counts.scanned;
@@ -1418,13 +1644,15 @@ export async function processScrapeRun(
       (configId) => !succeededIds.has(configId),
     );
     if (targetIdsToFail.length) {
-      await pool
-        .query(
-          `update tracking_configs set last_error = $1, updated_at = $2
-            where workspace_id = $3 and id = any($4::text[])`,
-          [sanitizeError(message), nowFn().toISOString(), workspaceId, targetIdsToFail],
-        )
-        .catch(() => undefined);
+      await applyScrapeFailure({
+        workspaceId,
+        failures: targetIdsToFail.map((configId) => ({
+          configId,
+          platform: plannedPlatformByConfig.get(configId) ?? "x",
+          error: message,
+        })),
+        finished: nowFn(),
+      }).catch(() => undefined);
     }
     return { runId, status: "failed", error: message };
   }

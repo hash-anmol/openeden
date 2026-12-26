@@ -62,6 +62,7 @@ function pickTrackingState(value: unknown): Partial<TrackingStateLike> {
   if (typeof v.includeReposts === "boolean") out.includeReposts = v.includeReposts;
   if (typeof v.excludeFromFeed === "boolean") out.excludeFromFeed = v.excludeFromFeed;
   if (typeof v.baseline === "string") out.baseline = v.baseline;
+  if (typeof v.pinActive === "boolean") out.pinActive = v.pinActive;
   return out;
 }
 
@@ -187,6 +188,7 @@ export function CreatorProfile({
   const [busyListId, setBusyListId] = useState<string | null>(null);
   const [busyToggle, setBusyToggle] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -441,6 +443,37 @@ export function CreatorProfile({
     }
   }
 
+  async function retryDeadLetter() {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        nextRunAt?: string | null;
+      };
+      if (!res.ok) throw new Error(data.error ?? "Could not retry dead-lettered creator.");
+      setAccount((prev) => ({
+        ...prev,
+        lastError: null,
+        lastErrorKind: null,
+        deadLetterAt: null,
+        retryCount: 0,
+        nextRunAt: data.nextRunAt ?? prev.nextRunAt ?? null,
+      }));
+      setToast(`Retry scheduled for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      setToast(error instanceof Error && error.message ? error.message : "Could not retry.");
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   async function saveSettings() {
     if (settingsSaving) return;
     setSettingsSaving(true);
@@ -454,9 +487,14 @@ export function CreatorProfile({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         account?: unknown;
+        trackingConfig?: { pinActive?: boolean };
       };
       if (!res.ok) throw new Error(data.error ?? "Could not save tracking settings.");
-      const merged: ProfileAccount = { ...account, ...pickTrackingState(data.account) };
+      const accountPatch = pickTrackingState(data.account);
+      if (typeof data.trackingConfig?.pinActive === "boolean") {
+        accountPatch.pinActive = data.trackingConfig.pinActive;
+      }
+      const merged: ProfileAccount = { ...account, ...accountPatch };
       setAccount(merged);
       setDraft(trackingDraftFrom(merged));
       setToast(`Tracking settings saved for @${creator.handle}`);
@@ -798,7 +836,7 @@ export function CreatorProfile({
     syncing,
   });
   const statusPillClass =
-    trackingStatus.kind === "error"
+    trackingStatus.kind === "error" || trackingStatus.kind === "dead_letter"
       ? "red"
       : trackingStatus.kind === "paused"
         ? "gray"
@@ -923,6 +961,17 @@ export function CreatorProfile({
             >
               <CreatorIcon name="sliders" size={15} /> Configure
             </button>
+            {account.deadLetterAt ? (
+              <button
+                type="button"
+                className="btn sm"
+                id="profile-retry-dead-letter"
+                disabled={retrying}
+                onClick={() => void retryDeadLetter()}
+              >
+                <CreatorIcon name="refresh" size={15} /> {retrying ? "Retrying…" : "Retry now"}
+              </button>
+            ) : null}
           </div>
           <span style={{ fontSize: 12, color: "var(--dim)" }}>
             {platformMeta.name} · tracked profile

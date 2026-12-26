@@ -94,6 +94,63 @@ export interface LibrarySummary {
   lastSyncAt: string | null;
 }
 
+export interface ProjectedSpendPlatform {
+  platform: Platform;
+  creators: number;
+  postCap: number;
+  estimatedUsd: number;
+}
+
+export interface ProjectedSpendPreview {
+  estimated: true;
+  unscrapedCreators: number;
+  platforms: ProjectedSpendPlatform[];
+  estimatedTotalUsd: number;
+  disclaimer: string;
+}
+
+export interface CircuitBreakerView {
+  platform: Platform;
+  state: "closed" | "open";
+  tripped: boolean;
+  consecutiveErrors: number;
+  openedAt: string | null;
+  openUntil: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  threshold: number;
+  cooldownMinutes: number;
+}
+
+export interface DeadLetterCreatorView {
+  configId: string;
+  accountId: string | null;
+  creatorId: string | null;
+  handle: string;
+  name: string;
+  platform: string;
+  lastError: string | null;
+  lastErrorKind: string | null;
+  lastErrorCode: string | null;
+  deadLetterAt: string;
+  retryCount: number;
+}
+
+export interface GuardrailsSnapshot {
+  paused: boolean;
+  pausedAt: string | null;
+  pauseReason: string | null;
+  dailyBudgetCapUsd: number | null;
+  dailySpendUsd: number;
+  dailyRemainingUsd: number | null;
+  monthlyCapUsd: number;
+  monthlySpendUsd: number;
+  cacheDedupTtlHours: number;
+  circuitBreakers: CircuitBreakerView[];
+  deadLetters: DeadLetterCreatorView[];
+  projectedBackfill: ProjectedSpendPreview;
+}
+
 export interface ScrapingStats {
   trackedCreators: number;
   postsTotal: number;
@@ -104,6 +161,8 @@ export interface ScrapingStats {
   dailyTime: string;
   timezone: string;
   enabledPlatforms: Platform[];
+  scrapingPaused: boolean;
+  pausedReason: string | null;
 }
 
 export interface ScrapingSnapshot {
@@ -120,6 +179,7 @@ export interface ScrapingSnapshot {
   platforms: PlatformCard[];
   connection: PublicConnection;
   library: LibrarySummary;
+  guardrails: GuardrailsSnapshot;
   demoMode: boolean;
 }
 

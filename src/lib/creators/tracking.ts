@@ -17,6 +17,7 @@ export interface TrackingStateLike {
   includeReposts: boolean;
   excludeFromFeed: boolean;
   baseline: string;
+  pinActive?: boolean;
 }
 
 export interface TrackingDraft {
@@ -27,6 +28,7 @@ export interface TrackingDraft {
   includeReposts: boolean;
   excludeFromFeed: boolean;
   baseline: string;
+  pinActive?: boolean;
 }
 
 export interface TrackingPatch {
@@ -37,10 +39,11 @@ export interface TrackingPatch {
   includeReposts?: boolean;
   excludeFromFeed?: boolean;
   baseline?: BaselineValue;
+  pinActive?: boolean;
 }
 
 export function trackingDraftFrom(source: TrackingStateLike): TrackingDraft {
-  return {
+  const draft: TrackingDraft = {
     enabled: source.enabled,
     frequency: normalizeFrequency(source.frequency) ?? "Daily",
     maxPosts: normalizeMaxPosts(source.maxPosts) ?? 200,
@@ -49,10 +52,12 @@ export function trackingDraftFrom(source: TrackingStateLike): TrackingDraft {
     excludeFromFeed: source.excludeFromFeed,
     baseline: normalizeBaseline(source.baseline) ?? "all",
   };
+  if (source.pinActive !== undefined) draft.pinActive = Boolean(source.pinActive);
+  return draft;
 }
 
 export function trackingPatchFromDraft(draft: TrackingDraft): TrackingPatch {
-  return {
+  const patch: TrackingPatch = {
     enabled: draft.enabled,
     frequency: normalizeFrequency(draft.frequency) ?? "Daily",
     maxPosts: normalizeMaxPosts(draft.maxPosts) ?? 200,
@@ -61,6 +66,8 @@ export function trackingPatchFromDraft(draft: TrackingDraft): TrackingPatch {
     excludeFromFeed: draft.excludeFromFeed,
     baseline: normalizeBaseline(draft.baseline) ?? "all",
   };
+  if (draft.pinActive !== undefined) patch.pinActive = draft.pinActive;
+  return patch;
 }
 
 export function normalizeFrequency(value: unknown): TrackingFrequency | null {
@@ -120,6 +127,7 @@ export function normalizeTrackingPatch(raw: Record<string, unknown>): TrackingPa
     "includeReplies",
     "includeReposts",
     "excludeFromFeed",
+    "pinActive",
   ] as const;
 
   for (const field of boolFields) {

@@ -41,6 +41,7 @@ function pickTracking(value: unknown): Partial<TrackingStateLike> {
   if (typeof v.includeReposts === "boolean") out.includeReposts = v.includeReposts;
   if (typeof v.excludeFromFeed === "boolean") out.excludeFromFeed = v.excludeFromFeed;
   if (typeof v.baseline === "string") out.baseline = v.baseline;
+  if (typeof v.pinActive === "boolean") out.pinActive = v.pinActive;
   return out;
 }
 
@@ -107,7 +108,7 @@ function applyCreatorSyncPayload(
 }
 
 function statusToneClass(kind: string): string {
-  if (kind === "error") return "error";
+  if (kind === "error" || kind === "dead_letter") return "error";
   if (kind === "paused") return "paused";
   if (kind === "pending") return "pending";
   if (kind === "syncing") return "syncing";
@@ -148,6 +149,7 @@ export function CreatorsDirectory({
   const [busyListId, setBusyListId] = useState<string | null>(null);
   const [busyUnscraped, setBusyUnscraped] = useState(false);
   const [syncingIds, setSyncingIds] = useState<Set<string>>(() => new Set());
+  const [retryingIds, setRetryingIds] = useState<Set<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -394,6 +396,47 @@ export function CreatorsDirectory({
     }
   }
 
+  async function retryDeadLetter(creator: DirectoryCreator) {
+    if (retryingIds.has(creator.id)) return;
+    setRetryingIds((prev) => new Set(prev).add(creator.id));
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        nextRunAt?: string | null;
+      };
+      if (!res.ok) throw new Error(data.error ?? "Could not retry dead-lettered creator.");
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id
+            ? {
+                ...c,
+                lastError: null,
+                lastErrorKind: null,
+                deadLetterAt: null,
+                retryCount: 0,
+                nextRunAt: data.nextRunAt ?? c.nextRunAt ?? null,
+              }
+            : c,
+        ),
+      );
+      setToast(`Retry scheduled for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      setToast(error instanceof Error && error.message ? error.message : "Could not retry.");
+    } finally {
+      setRetryingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(creator.id);
+        return next;
+      });
+    }
+  }
+
   async function toggleListMembership(listId: string, next: boolean) {
     const creator = addToListFor;
     if (!creator) return;
@@ -554,6 +597,22 @@ export function CreatorsDirectory({
                 </td>
                 <td>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {c.deadLetterAt ? (
+                      <button
+                        type="button"
+                        className="btn xs"
+                        id={`retry-${c.handle}`}
+                        title="Clear dead-letter state and schedule an immediate retry"
+                        disabled={retryingIds.has(c.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void retryDeadLetter(c);
+                        }}
+                      >
+                        <CreatorIcon name="refresh" size={13} />
+                        {retryingIds.has(c.id) ? "Retrying…" : "Retry now"}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn xs"
@@ -691,6 +750,21 @@ export function CreatorsDirectory({
               );
             })()}
             <div className="creator-actions">
+              {c.deadLetterAt ? (
+                <button
+                  type="button"
+                  className="btn xs"
+                  id={`retry-grid-${c.handle}`}
+                  disabled={retryingIds.has(c.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void retryDeadLetter(c);
+                  }}
+                >
+                  <CreatorIcon name="refresh" size={13} />
+                  {retryingIds.has(c.id) ? "Retrying…" : "Retry now"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn xs"

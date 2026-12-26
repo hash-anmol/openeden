@@ -37,6 +37,7 @@ export function ConfigureDrawer({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         account?: TrackingStateLike;
+        trackingConfig?: { pinActive?: boolean };
       };
       if (!res.ok) {
         setError(data.error ?? "Could not save tracking settings.");
@@ -52,6 +53,10 @@ export function ConfigureDrawer({
             includeReposts: data.account.includeReposts,
             excludeFromFeed: data.account.excludeFromFeed,
             baseline: data.account.baseline,
+            pinActive:
+              typeof data.trackingConfig?.pinActive === "boolean"
+                ? data.trackingConfig.pinActive
+                : Boolean(draft.pinActive),
           }
         : trackingDraftFrom(draft);
       onSaved(updated);

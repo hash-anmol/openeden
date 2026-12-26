@@ -175,6 +175,11 @@ export const workspaceSettings = pgTable("workspace_settings", {
   creatorTypes: jsonb("creator_types").$type<string[]>().notNull().default(DEFAULT_CREATOR_TYPES),
   actorChoices: jsonb("actor_choices").$type<Record<string, unknown>>().notNull().default({}),
   scrapeCaps: jsonb("scrape_caps").$type<ScrapeCaps>().notNull().default({}),
+  dailyBudgetCapUsd: numeric("daily_budget_cap_usd", { precision: 10, scale: 4 }),
+  scrapingPaused: boolean("scraping_paused").notNull().default(false),
+  scrapingPausedAt: timestamp("scraping_paused_at", { withTimezone: true }),
+  scrapingPauseReason: text("scraping_pause_reason"),
+  cacheDedupTtlHours: integer("cache_dedup_ttl_hours").notNull().default(24),
   youtubeStrategy: text("youtube_strategy")
     .$type<"auto" | "rss_api" | "rss_apify" | "apify_only">()
     .notNull()

@@ -1,6 +1,12 @@
 import { fmtDayTime } from "./format";
 
-export type CreatorTrackingStatusKind = "syncing" | "error" | "paused" | "pending" | "active";
+export type CreatorTrackingStatusKind =
+  | "syncing"
+  | "dead_letter"
+  | "error"
+  | "paused"
+  | "pending"
+  | "active";
 
 export interface CreatorTrackingStatusInput {
   enabled: boolean;
@@ -9,6 +15,8 @@ export interface CreatorTrackingStatusInput {
   lastScrapedAt?: string | null;
   nextRunAt?: string | null;
   lastError?: string | null;
+  lastErrorKind?: string | null;
+  deadLetterAt?: string | null;
   metadataError?: string | null;
   metadataStatus?: string | null;
   syncing?: boolean;
@@ -33,6 +41,18 @@ export function getCreatorTrackingStatus(
     };
   }
   const error = (input.lastError || input.metadataError || "").trim();
+  if (input.deadLetterAt) {
+    const kindLabel =
+      input.lastErrorKind === "permanent" ? "permanent error" : "retries exhausted";
+    return {
+      kind: "dead_letter",
+      label: `Dead-lettered · ${kindLabel}`,
+      detail: error
+        ? `${error} · Automatic retries stopped. Use Retry now to clear.`
+        : "Automatic retries stopped. Use Retry now to clear.",
+      tone: "error",
+    };
+  }
   if (error) {
     return {
       kind: "error",

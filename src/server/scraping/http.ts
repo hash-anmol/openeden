@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import {
   ActiveRunError,
   BudgetCapError,
+  DailyBudgetCapError,
   NotFoundError,
+  ScrapingPausedError,
   ValidationError,
   WorkspaceConcurrencyError,
 } from "./errors";
@@ -17,15 +19,23 @@ export function badRequest(message: string): NextResponse {
 
 export function apiError(err: unknown): NextResponse {
   if (err instanceof BudgetCapError) {
+    const daily = err instanceof DailyBudgetCapError;
     return NextResponse.json(
       {
         error: err.message,
         code: err.code,
+        scope: daily ? "daily" : "monthly",
         usedUsd: err.usedUsd,
         capUsd: err.capUsd,
         requestedUsd: err.requestedUsd,
       },
       { status: 402 },
+    );
+  }
+  if (err instanceof ScrapingPausedError) {
+    return NextResponse.json(
+      { error: err.message, code: err.code, reason: err.reason },
+      { status: 423 },
     );
   }
   if (err instanceof ActiveRunError) {

@@ -36,6 +36,13 @@
       "when": 1798400000001,
       "tag": "0004_luk71_autoscrap_scoping",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798400000002,
+      "tag": "0005_luk72_cost_guardrails",
+      "breakpoints": true
     }
   ]
 }

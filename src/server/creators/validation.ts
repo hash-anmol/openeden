@@ -25,6 +25,7 @@ export const createCreatorSchema = z.object({
   baseline: z.string().max(40).optional(),
   syncMetadata: z.boolean().optional(),
   autoScrape: z.boolean().optional(),
+  pinActive: z.boolean().optional(),
 });
 
 export const updateCreatorSchema = z.object({
@@ -35,6 +36,7 @@ export const updateCreatorSchema = z.object({
   includeReposts: z.boolean().optional(),
   excludeFromFeed: z.boolean().optional(),
   baseline: z.string().max(40).optional(),
+  pinActive: z.boolean().optional(),
   type: z.string().max(80).optional(),
 });
 

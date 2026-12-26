@@ -13,6 +13,7 @@ import {
   type ActorOverrides,
 } from "@/lib/scraping/run-plan";
 import { nextDailyRunAt } from "@/lib/scraping/time";
+import { getScrapingGuardrails } from "@/server/scraping/guardrails";
 import { budgetWindow } from "@/lib/scraping/budget-math";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import {
@@ -31,7 +32,10 @@ import {
   validateActorConfigPatch,
   validateApifyTokenFormat,
   validateBudgetCap,
+  validateCacheDedupTtlHours,
   validateCreatorTypes,
+  validateDailyBudgetCap,
+  validateScrapingPauseReason,
   validateDailyTime,
   validateMaxPostsPerRun,
   validateOutlierRulesPatch,
@@ -158,6 +162,14 @@ function buildSettingsView(row: WorkspaceSettingsRow, capUsd?: number): Settings
     contributorOptIn: row.contributorOptIn,
     demoMode: row.demoMode,
     scrapeCaps: normalizeScrapeCaps(row.scrapeCaps),
+    dailyBudgetCapUsd:
+      row.dailyBudgetCapUsd === null || row.dailyBudgetCapUsd === undefined
+        ? null
+        : Number(row.dailyBudgetCapUsd),
+    scrapingPaused: row.scrapingPaused,
+    scrapingPausedAt: row.scrapingPausedAt ? row.scrapingPausedAt.toISOString() : null,
+    scrapingPauseReason: row.scrapingPauseReason ?? null,
+    cacheDedupTtlHours: row.cacheDedupTtlHours,
   };
 }
 
@@ -187,6 +199,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     usageRes,
     library,
     youtube,
+    guardrails,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -222,6 +235,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     ),
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
     getPublicYouTubeSettings(input.workspaceId),
+    getScrapingGuardrails(input.workspaceId, now),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -289,6 +303,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     youtube,
     apify: { spendUsd, capUsd, percent },
     library,
+    guardrails,
     stats: {
       trackedCreators,
       enabledPlatforms: platforms.filter((p) => p.enabled).map((p) => p.key as Platform),
@@ -346,6 +361,10 @@ export interface UpdateWorkspaceSettingsInput {
     creatorTypes?: unknown;
     demoMode?: boolean;
     scrapeCaps?: unknown;
+    dailyBudgetCapUsd?: unknown;
+    scrapingPaused?: unknown;
+    scrapingPauseReason?: unknown;
+    cacheDedupTtlHours?: unknown;
   };
 }
 
@@ -436,6 +455,39 @@ export async function updateWorkspaceSettings(
       throw new SettingsValidationError("Scrape caps must be an object.");
     }
     updates.scrapeCaps = normalizeScrapeCaps(patch.scrapeCaps);
+  }
+  if (patch.dailyBudgetCapUsd !== undefined) {
+    const cap = validateDailyBudgetCap(patch.dailyBudgetCapUsd);
+    updates.dailyBudgetCapUsd = cap === null ? null : cap.toFixed(4);
+  }
+  if (patch.cacheDedupTtlHours !== undefined) {
+    updates.cacheDedupTtlHours = validateCacheDedupTtlHours(patch.cacheDedupTtlHours);
+  }
+  if (patch.scrapingPauseReason !== undefined) {
+    const reason = validateScrapingPauseReason(patch.scrapingPauseReason);
+    if (patch.scrapingPaused === undefined) {
+      updates.scrapingPauseReason = reason;
+    }
+  }
+  if (patch.scrapingPaused !== undefined) {
+    if (typeof patch.scrapingPaused !== "boolean") {
+      throw new SettingsValidationError("scrapingPaused must be a boolean.");
+    }
+    if (patch.scrapingPaused) {
+      updates.scrapingPaused = true;
+      updates.scrapingPausedAt = currentRow.scrapingPaused
+        ? currentRow.scrapingPausedAt ?? now
+        : now;
+      if (patch.scrapingPauseReason !== undefined) {
+        updates.scrapingPauseReason = validateScrapingPauseReason(patch.scrapingPauseReason);
+      } else if (!currentRow.scrapingPaused) {
+        updates.scrapingPauseReason = "Paused from Settings → Scraping";
+      }
+    } else {
+      updates.scrapingPaused = false;
+      updates.scrapingPausedAt = null;
+      updates.scrapingPauseReason = null;
+    }
   }
 
   const hasSettingsUpdate = Object.keys(updates).length > 0;

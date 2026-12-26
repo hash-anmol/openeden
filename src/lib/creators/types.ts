@@ -44,6 +44,11 @@ export interface DirectoryCreator extends TrackingState {
   metadataPending?: boolean;
   metadataError?: string | null;
   metadataCheckedAt?: string | null;
+  pinActive?: boolean;
+  lastErrorKind?: string | null;
+  deadLetterAt?: string | null;
+  retryCount?: number;
+  consecutiveEmptyRuns?: number;
 }
 
 export interface DirectoryStats {
@@ -125,6 +130,11 @@ export interface ProfileAccount extends TrackingState {
   metadataPending?: boolean;
   metadataError?: string | null;
   metadataCheckedAt?: string | null;
+  pinActive?: boolean;
+  lastErrorKind?: string | null;
+  deadLetterAt?: string | null;
+  retryCount?: number;
+  consecutiveEmptyRuns?: number;
 }
 
 export interface ProfileStats {

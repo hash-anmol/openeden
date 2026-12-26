@@ -61,6 +61,7 @@ export async function POST(request: NextRequest) {
       defaultIncludeReposts: ctx.workspace.settings.defaultIncludeReposts,
       syncMetadata: parsed.data.syncMetadata,
       autoScrape: parsed.data.autoScrape,
+      pinActive: parsed.data.pinActive,
       requestedBy: ctx.user.id,
     });
     return NextResponse.json(result, { status: 201 });

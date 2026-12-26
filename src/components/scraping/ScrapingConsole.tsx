@@ -352,7 +352,7 @@ export function ScrapingConsole({
             data-action="run-scrape"
             id="run-now-btn"
             onClick={() => void handleRunNow()}
-            disabled={starting || hasActive}
+            disabled={starting || hasActive || (stats.scrapingPaused && !snapshot.demoMode)}
           >
             <ScrapingIcon
               name={starting || hasActive ? "spinner" : "refresh"}
@@ -363,6 +363,26 @@ export function ScrapingConsole({
           </button>
         </div>
       </div>
+
+      {stats.scrapingPaused ? (
+        <div
+          className="ob-result err"
+          id="scraping-paused-banner"
+          role="status"
+          style={{ marginTop: 0, marginBottom: 14 }}
+        >
+          <span
+            className="ob-result-ico"
+            style={{ background: "rgba(226,110,100,.16)", color: "#f3b3ac" }}
+          >
+            <ScrapingIcon name="alert" size={16} />
+          </span>
+          <div style={{ flex: 1 }}>
+            All scraping is paused{stats.pausedReason ? ` — ${stats.pausedReason}` : ""}. Scheduled,
+            auto-add and manual paid runs are blocked; resume in Settings → Scraping.
+          </div>
+        </div>
+      ) : null}
 
       {errorNotice ? (
         <div className="ob-result err" id="scrape-error" role="alert" style={{ marginTop: 0, marginBottom: 14 }}>

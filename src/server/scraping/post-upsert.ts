@@ -14,6 +14,7 @@ export interface UpsertResult {
   updated: number;
   skippedDuplicates: number;
   warnings: number;
+  createdByAccount: Record<string, number>;
   byPlatform: Record<
     string,
     { scanned: number; created: number; updated: number; skippedDuplicates: number }
@@ -287,6 +288,7 @@ export async function upsertNormalizedItems(
     updated: 0,
     skippedDuplicates: 0,
     warnings: 0,
+    createdByAccount: {},
     byPlatform: {},
   };
   const touchedAccounts = new Map<string, TouchedAccountMeta>();
@@ -312,13 +314,71 @@ export async function upsertNormalizedItems(
         ? item.post.mediaKind
         : null;
     const canonicalUrl = canonicalizePostUrl(item.post.url);
-    const existingRow = await findExistingPost(client, platform, platformPostId, canonicalUrl);
+    let existingRow = await findExistingPost(client, platform, platformPostId, canonicalUrl);
 
-    let postId: string;
+    let postId = "";
     let isNew = false;
     let isDuplicateSkip = false;
 
-    if (existingRow) {
+    if (!existingRow) {
+      const candidateId = `p-${randomUUID()}`;
+      const insertRes = await client.query(
+        `insert into posts
+           (id, creator_id, account_id, platform, platform_post_id, url, kind, creator_name, text,
+            language, media, posted_at, first_seen_at, last_seen_at, views, likes, replies,
+            reposts, quotes, bookmarks, shares, saves, raw, origin, collected_by_instance_id,
+            title, thumbnail_url, duration_seconds, media_kind, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $13,
+                 $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, 'local', $23,
+                 $24, $25, $26, $27, $13)
+         on conflict (platform, platform_post_id) do nothing
+         returning id`,
+        [
+          candidateId,
+          account?.creatorId ?? null,
+          account?.accountId ?? null,
+          platform,
+          platformPostId,
+          item.post.url ?? null,
+          item.post.kind ?? "post",
+          item.creator.name ?? account?.handle ?? null,
+          item.post.text ?? "",
+          item.post.language ?? null,
+          mediaJson,
+          safePostedAt.toISOString(),
+          now.toISOString(),
+          counters.views,
+          counters.likes,
+          counters.replies,
+          counters.reposts,
+          counters.quotes,
+          counters.bookmarks,
+          counters.shares,
+          counters.saves,
+          rawJson,
+          env.OPENEDEN_INSTANCE_ID,
+          title,
+          thumbnailUrl,
+          durationSeconds,
+          mediaKind,
+        ],
+      );
+      if (insertRes.rows[0]) {
+        postId = String(insertRes.rows[0].id);
+        isNew = true;
+        await insertMetricSnapshot(client, { postId, now, counters, runId });
+        result.created += 1;
+        if (account) {
+          result.createdByAccount[account.accountId] =
+            (result.createdByAccount[account.accountId] ?? 0) + 1;
+        }
+      } else {
+        // Another writer inserted the same (platform, platform_post_id) row.
+        existingRow = await findExistingPost(client, platform, platformPostId, canonicalUrl);
+      }
+    }
+
+    if (!isNew && existingRow) {
       postId = String(existingRow.id);
       const existingPostedAt = parseDateValue(existingRow.posted_at) ?? safePostedAt;
       const olderThanRefresh = existingPostedAt.getTime() < metricRefreshCutoffMs;
@@ -408,50 +468,8 @@ export async function upsertNormalizedItems(
         await insertMetricSnapshot(client, { postId, now, counters, runId });
         result.updated += 1;
       }
-    } else {
-      isNew = true;
-      postId = `p-${randomUUID()}`;
-      await client.query(
-        `insert into posts
-           (id, creator_id, account_id, platform, platform_post_id, url, kind, creator_name, text,
-            language, media, posted_at, first_seen_at, last_seen_at, views, likes, replies,
-            reposts, quotes, bookmarks, shares, saves, raw, origin, collected_by_instance_id,
-            title, thumbnail_url, duration_seconds, media_kind, created_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $13,
-                 $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, 'local', $23,
-                 $24, $25, $26, $27, $13)`,
-        [
-          postId,
-          account?.creatorId ?? null,
-          account?.accountId ?? null,
-          platform,
-          platformPostId,
-          item.post.url ?? null,
-          item.post.kind ?? "post",
-          item.creator.name ?? account?.handle ?? null,
-          item.post.text ?? "",
-          item.post.language ?? null,
-          mediaJson,
-          safePostedAt.toISOString(),
-          now.toISOString(),
-          counters.views,
-          counters.likes,
-          counters.replies,
-          counters.reposts,
-          counters.quotes,
-          counters.bookmarks,
-          counters.shares,
-          counters.saves,
-          rawJson,
-          env.OPENEDEN_INSTANCE_ID,
-          title,
-          thumbnailUrl,
-          durationSeconds,
-          mediaKind,
-        ],
-      );
-      await insertMetricSnapshot(client, { postId, now, counters, runId });
-      result.created += 1;
+    } else if (!isNew) {
+      throw new Error(`Could not upsert post ${platform}:${platformPostId}`);
     }
 
     if (account) {

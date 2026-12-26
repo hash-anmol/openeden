@@ -29,7 +29,12 @@ import {
   type YouTubeChannelMetadata,
   type YouTubeMetadataFetchResult,
 } from "@/lib/creators/youtube-metadata";
-import { nextDailyRunAt } from "@/lib/scraping/time";
+import { nextRunAtForCadence } from "@/lib/scraping/cadence";
+import { DEFAULT_CACHE_DEDUP_TTL_HOURS } from "@/lib/scraping/constants";
+import {
+  findFreshCachedBackfillTargets,
+  recordCachedSkipRun,
+} from "@/server/scraping/cache-dedup";
 import {
   autoScrapeQueuedMessage,
   enqueueOrMergeTargetRun,
@@ -118,6 +123,11 @@ type DirectoryQueryRow = {
   nextRunAt: Date | string | null;
   lastRunAt: Date | string | null;
   lastError: string | null;
+  pinActive: boolean | null;
+  lastErrorKind: string | null;
+  deadLetterAt: Date | string | null;
+  retryCount: number | null;
+  consecutiveEmptyRuns: number | null;
   postsTracked: number;
   replies: number;
   breakouts: number;
@@ -172,6 +182,11 @@ export async function loadDirectoryCreators(
       tc.next_run_at as "nextRunAt",
       tc.last_run_at as "lastRunAt",
       tc.last_error as "lastError",
+      tc.pin_active as "pinActive",
+      tc.last_error_kind as "lastErrorKind",
+      tc.dead_letter_at as "deadLetterAt",
+      tc.retry_count as "retryCount",
+      tc.consecutive_empty_runs as "consecutiveEmptyRuns",
       coalesce(pc.total, 0)::int as "postsTracked",
       coalesce(pc.replies, 0)::int as "replies",
       coalesce(bs.breakouts, 0)::int as "breakouts",
@@ -185,7 +200,9 @@ export async function loadDirectoryCreators(
       limit 1
     ) a on true
     left join lateral (
-      select tc2.id, tc2.next_run_at, tc2.last_error, tc2.last_run_at
+      select tc2.id, tc2.next_run_at, tc2.last_error, tc2.last_run_at,
+             tc2.pin_active, tc2.last_error_kind, tc2.dead_letter_at, tc2.retry_count,
+             tc2.consecutive_empty_runs
       from tracking_configs tc2
       where tc2.workspace_id = ${workspaceId} and tc2.account_id = a.id
       order by tc2.created_at asc, tc2.id asc
@@ -249,6 +266,11 @@ export async function loadDirectoryCreators(
       unscraped: row.lastRunAt === null || row.lastRunAt === undefined,
       nextRunAt: toIso(row.nextRunAt),
       lastError: row.lastError ?? null,
+      pinActive: Boolean(row.pinActive),
+      lastErrorKind: row.lastErrorKind ?? null,
+      deadLetterAt: toIso(row.deadLetterAt),
+      retryCount: Number(row.retryCount ?? 0),
+      consecutiveEmptyRuns: Number(row.consecutiveEmptyRuns ?? 0),
       metadataStatus: metadata.status,
       metadataPending: metadata.pending,
       metadataError: metadata.error,
@@ -409,7 +431,15 @@ export async function resolveCreatorByHandle(rawHandle: string): Promise<Resolve
 function mapProfileAccount(
   account: typeof creatorPlatformAccounts.$inferSelect,
   pending: boolean,
-  tracking?: { nextRunAt: Date | null; lastError: string | null } | null,
+  tracking?: {
+    nextRunAt: Date | null;
+    lastError: string | null;
+    pinActive?: boolean;
+    lastErrorKind?: string | null;
+    deadLetterAt?: Date | null;
+    retryCount?: number;
+    consecutiveEmptyRuns?: number;
+  } | null,
 ): ProfileAccount {
   const platform = (normalizePlatform(account.platform) ?? "x") as Platform;
   const metadata = readMetadataState(account.raw, platform);
@@ -429,6 +459,11 @@ function mapProfileAccount(
     pending,
     nextRunAt: tracking?.nextRunAt ? toIso(tracking.nextRunAt) : null,
     lastError: tracking?.lastError ?? null,
+    pinActive: Boolean(tracking?.pinActive),
+    lastErrorKind: tracking?.lastErrorKind ?? null,
+    deadLetterAt: tracking?.deadLetterAt ? toIso(tracking.deadLetterAt) : null,
+    retryCount: tracking?.retryCount ?? 0,
+    consecutiveEmptyRuns: tracking?.consecutiveEmptyRuns ?? 0,
     metadataStatus: metadata.status,
     metadataPending: metadata.pending,
     metadataError: metadata.error,
@@ -572,6 +607,11 @@ export async function getCreatorProfile(
       accountId: trackingConfigs.accountId,
       nextRunAt: trackingConfigs.nextRunAt,
       lastError: trackingConfigs.lastError,
+      pinActive: trackingConfigs.pinActive,
+      lastErrorKind: trackingConfigs.lastErrorKind,
+      deadLetterAt: trackingConfigs.deadLetterAt,
+      retryCount: trackingConfigs.retryCount,
+      consecutiveEmptyRuns: trackingConfigs.consecutiveEmptyRuns,
     })
     .from(trackingConfigs)
     .where(eq(trackingConfigs.workspaceId, workspaceId));
@@ -580,7 +620,15 @@ export async function getCreatorProfile(
       .filter((row) => Boolean(row.accountId))
       .map((row) => [
         String(row.accountId),
-        { nextRunAt: row.nextRunAt ?? null, lastError: row.lastError ?? null },
+        {
+          nextRunAt: row.nextRunAt ?? null,
+          lastError: row.lastError ?? null,
+          pinActive: row.pinActive,
+          lastErrorKind: row.lastErrorKind ?? null,
+          deadLetterAt: row.deadLetterAt ?? null,
+          retryCount: row.retryCount,
+          consecutiveEmptyRuns: row.consecutiveEmptyRuns,
+        },
       ]),
   );
 
@@ -676,6 +724,7 @@ export interface CreateCreatorParams {
   defaultIncludeReposts?: boolean | null;
   syncMetadata?: boolean | null;
   autoScrape?: boolean | null;
+  pinActive?: boolean | null;
   requestedBy?: string | null;
   metadataFetcher?: (url: string) => Promise<YouTubeMetadataFetchResult>;
 }
@@ -688,6 +737,7 @@ export interface AutoScrapeOutcome {
   startsInSeconds?: number;
   merged?: boolean;
   scheduled?: boolean;
+  cached?: boolean;
   nextRunAt?: string | null;
   demoMode?: boolean;
   error?: string;
@@ -700,8 +750,9 @@ export interface CreateCreatorDeps extends CreateRunDeps {
 
 export interface CreatorWriteResult {
   creator: typeof creators.$inferSelect;
-  account: typeof creatorPlatformAccounts.$inferSelect;
+  account: typeof creatorPlatformAccounts.$inferSelect & { pinActive?: boolean };
   trackingConfigId?: string;
+  trackingConfig?: typeof trackingConfigs.$inferSelect | null;
   autoScrape?: AutoScrapeOutcome;
 }
 
@@ -883,12 +934,14 @@ export async function createCreatorForWorkspace(
       : null;
   const autoScrapeRequested = params.autoScrape !== false;
   const autoScrapeEnabled = autoScrapeRequested && track;
-  const scheduledNextRunAt = nextDailyRunAt(
+  const scheduledNextRunAt = nextRunAtForCadence(
+    frequency,
     settings?.dailyTime ?? "06:00",
     settings?.timezone ?? "UTC",
     now,
   );
-  const nextRunAt = autoScrapeEnabled ? now : track ? scheduledNextRunAt : null;
+  const autoPaused = autoScrapeEnabled && Boolean(settings?.scrapingPaused) && !demoMode;
+  const nextRunAt = autoScrapeEnabled && !autoPaused ? now : track ? scheduledNextRunAt : null;
 
   const [connection] = await db
     .select({ id: providerConnections.id, actorConfig: providerConnections.actorConfig })
@@ -963,6 +1016,7 @@ export async function createCreatorForWorkspace(
         actor,
         input: { handle: resolvedHandle },
         maxItems: maxPosts,
+        pinActive: Boolean(params.pinActive),
         nextRunAt,
         createdAt: now,
         updatedAt: now,
@@ -1004,54 +1058,132 @@ export async function createCreatorForWorkspace(
       demoMode,
       message: "Creator added paused · enable tracking to scrape.",
     };
+  } else if (autoPaused) {
+    autoScrape = {
+      queued: false,
+      scheduled: true,
+      nextRunAt: scheduledNextRunAt.toISOString(),
+      demoMode,
+      message: "All scraping is paused — creator saved; no immediate scrape queued.",
+    };
   } else {
+    let cachedHit = null;
+    const cacheTtlHours = settings?.cacheDedupTtlHours ?? DEFAULT_CACHE_DEDUP_TTL_HOURS;
     try {
-      const queued = await enqueueOrMergeTargetRun(
-        {
+      const hits = await findFreshCachedBackfillTargets({
+        workspaceId: params.workspaceId,
+        targets: [
+          {
+            configId: trackingConfigId,
+            accountId: created.account.id,
+            platform,
+            handle: resolvedHandle,
+            targetHandle: resolvedHandle,
+            accountHandle: created.account.handle,
+          },
+        ],
+        ttlHours: cacheTtlHours,
+        now,
+      });
+      cachedHit = hits.get(trackingConfigId) ?? null;
+    } catch {
+      cachedHit = null;
+    }
+    if (cachedHit) {
+      let skipRunId: string | undefined;
+      try {
+        const skipRun = await recordCachedSkipRun({
           workspaceId: params.workspaceId,
           trigger: "auto",
-          requestedBy: params.requestedBy ?? undefined,
-          targetConfigIds: [trackingConfigId],
-          platforms: [platform],
-          scrapeKind: "backfill",
-          debounceSeconds: 60,
-          platformKey: platform,
+          connectionId,
+          hits: [cachedHit],
+          ttlHours: cacheTtlHours,
           now,
-        },
-        { enqueueJob: deps.enqueueJob, updateJob: deps.updateJob },
-      );
-      autoScrape = {
-        queued: true,
-        runId: queued.run.id,
-        runStatus: queued.run.status,
-        batchCount: queued.batchCount,
-        startsInSeconds: queued.startsInSeconds ?? 60,
-        merged: queued.merged,
-        demoMode,
-        message: autoScrapeQueuedMessage(
-          queued.batchCount,
-          queued.startsInSeconds ?? 60,
-          demoMode,
-        ),
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not queue scrape";
+          platforms: [platform],
+          targetConfigIds: [trackingConfigId],
+        });
+        skipRunId = skipRun.id;
+      } catch {
+        skipRunId = undefined;
+      }
       await pool
         .query(
-          "update tracking_configs set last_error = $1, updated_at = now() where id = $2 and workspace_id = $3",
-          [message.slice(0, 500), trackingConfigId, params.workspaceId],
+          `update tracking_configs
+              set last_run_at = $1,
+                  next_run_at = $2,
+                  last_error = null,
+                  last_error_kind = null,
+                  last_error_code = null,
+                  last_error_at = null,
+                  updated_at = $1
+            where id = $3 and workspace_id = $4`,
+          [now.toISOString(), scheduledNextRunAt.toISOString(), trackingConfigId, params.workspaceId],
         )
         .catch(() => undefined);
       autoScrape = {
         queued: false,
-        error: message,
+        scheduled: true,
+        cached: true,
+        runId: skipRunId,
+        nextRunAt: scheduledNextRunAt.toISOString(),
         demoMode,
-        message: `Creator added · could not queue immediate scrape: ${message}`,
+        message: `Skipped paid backfill — ${cachedHit.cachedCount} fresh cached post${
+          cachedHit.cachedCount === 1 ? "" : "s"
+        } for @${resolvedHandle} within ${cacheTtlHours}h TTL (${cachedHit.scope} cache).`,
       };
+    } else {
+      try {
+        const queued = await enqueueOrMergeTargetRun(
+          {
+            workspaceId: params.workspaceId,
+            trigger: "auto",
+            requestedBy: params.requestedBy ?? undefined,
+            targetConfigIds: [trackingConfigId],
+            platforms: [platform],
+            scrapeKind: "backfill",
+            debounceSeconds: 60,
+            platformKey: platform,
+            now,
+          },
+          { enqueueJob: deps.enqueueJob, updateJob: deps.updateJob },
+        );
+        autoScrape = {
+          queued: true,
+          runId: queued.run.id,
+          runStatus: queued.run.status,
+          batchCount: queued.batchCount,
+          startsInSeconds: queued.startsInSeconds ?? 60,
+          merged: queued.merged,
+          demoMode,
+          message: autoScrapeQueuedMessage(
+            queued.batchCount,
+            queued.startsInSeconds ?? 60,
+            demoMode,
+          ),
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not queue scrape";
+        await pool
+          .query(
+            "update tracking_configs set last_error = $1, updated_at = now() where id = $2 and workspace_id = $3",
+            [message.slice(0, 500), trackingConfigId, params.workspaceId],
+          )
+          .catch(() => undefined);
+        autoScrape = {
+          queued: false,
+          error: message,
+          demoMode,
+          message: `Creator added · could not queue immediate scrape: ${message}`,
+        };
+      }
     }
   }
 
-  return { ...created, autoScrape };
+  return {
+    ...created,
+    account: { ...created.account, pinActive: Boolean(params.pinActive) },
+    autoScrape,
+  };
 }
 
 export type UpdateCreatorParams = {
@@ -1062,6 +1194,7 @@ export type UpdateCreatorParams = {
   includeReposts?: unknown;
   excludeFromFeed?: unknown;
   baseline?: unknown;
+  pinActive?: unknown;
   type?: unknown;
 };
 
@@ -1082,6 +1215,7 @@ export async function updateCreatorTracking(
     "includeReposts",
     "excludeFromFeed",
     "baseline",
+    "pinActive",
   ]) {
     if (inputRecord[key] !== undefined) rawTracking[key] = inputRecord[key];
   }
@@ -1181,39 +1315,55 @@ export async function updateCreatorTracking(
     const cadence = patch.frequency ?? updatedAccount.frequency;
     const maxItems = patch.maxPosts ?? updatedAccount.maxPosts;
 
-    const nextRunAt = nextDailyRunAt(
+    const nextRunAt = nextRunAtForCadence(
+      cadence,
       scheduleSettings?.dailyTime ?? "06:00",
       scheduleSettings?.timezone ?? "UTC",
       now,
     );
+    const shouldRecomputeNextRun =
+      enabled &&
+      (!existingConfig ||
+        existingConfig.nextRunAt === null ||
+        !existingConfig.enabled ||
+        patch.frequency !== undefined);
+    let savedConfig: typeof trackingConfigs.$inferSelect | null = null;
     if (existingConfig) {
-      await tx
+      const [row] = await tx
         .update(trackingConfigs)
         .set({
           enabled,
           cadence,
           maxItems,
-          ...(enabled && existingConfig.nextRunAt === null ? { nextRunAt } : {}),
+          ...(patch.pinActive !== undefined ? { pinActive: patch.pinActive } : {}),
+          ...(shouldRecomputeNextRun ? { nextRunAt } : {}),
           updatedAt: now,
         })
-        .where(eq(trackingConfigs.id, existingConfig.id));
+        .where(eq(trackingConfigs.id, existingConfig.id))
+        .returning();
+      savedConfig = row ?? null;
     } else {
-      await tx.insert(trackingConfigs).values({
-        id: `tc-${randomUUID()}`,
-        workspaceId,
-        accountId: account.id,
-        connectionId: connection?.id ?? null,
-        platform,
-        targetHandle: account.handle,
-        enabled,
-        cadence,
-        actor: getPlatformActor(platform, connection?.actorConfig ?? null),
-        input: { handle: account.handle },
-        maxItems,
-        nextRunAt: enabled ? nextRunAt : null,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const [row] = await tx
+        .insert(trackingConfigs)
+        .values({
+          id: `tc-${randomUUID()}`,
+          workspaceId,
+          accountId: account.id,
+          connectionId: connection?.id ?? null,
+          platform,
+          targetHandle: account.handle,
+          enabled,
+          cadence,
+          actor: getPlatformActor(platform, connection?.actorConfig ?? null),
+          input: { handle: account.handle },
+          maxItems,
+          pinActive: patch.pinActive ?? false,
+          nextRunAt: enabled ? nextRunAt : null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      savedConfig = row ?? null;
     }
 
     let updatedCreator = creator;
@@ -1225,8 +1375,88 @@ export async function updateCreatorTracking(
         .returning();
       updatedCreator = row;
     }
-    return { creator: updatedCreator, account: updatedAccount };
+    return {
+      creator: updatedCreator,
+      account: { ...updatedAccount, pinActive: Boolean(savedConfig?.pinActive) },
+      trackingConfigId: savedConfig?.id,
+      trackingConfig: savedConfig,
+    };
   });
+}
+
+export interface RetryDeadLetterResult {
+  account: typeof creatorPlatformAccounts.$inferSelect;
+  nextRunAt: string | null;
+  cleared: boolean;
+}
+
+export async function retryCreatorDeadLetter(
+  workspaceId: string,
+  rawHandle: string,
+  mode: "retry" | "clear" = "retry",
+): Promise<RetryDeadLetterResult> {
+  const resolved = await resolveCreatorByHandle(rawHandle);
+  if (!resolved) {
+    throw new CreatorServiceError(
+      404,
+      "NOT_FOUND",
+      `Creator @${safeDecode(rawHandle).replace(/^@+/, "")} was not found.`,
+    );
+  }
+  const { account } = resolved;
+  const [config] = await db
+    .select()
+    .from(trackingConfigs)
+    .where(
+      and(
+        eq(trackingConfigs.workspaceId, workspaceId),
+        eq(trackingConfigs.accountId, account.id),
+      ),
+    )
+    .limit(1);
+  if (!config) {
+    throw new CreatorServiceError(404, "NOT_FOUND", "Tracking config not found for this creator.");
+  }
+  const [scheduleSettings] = await db
+    .select({ timezone: workspaceSettings.timezone, dailyTime: workspaceSettings.dailyTime })
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.workspaceId, workspaceId))
+    .limit(1);
+  const now = new Date();
+  const nextRunAt =
+    mode === "retry"
+      ? now
+      : nextRunAtForCadence(
+          config.cadence,
+          scheduleSettings?.dailyTime ?? "06:00",
+          scheduleSettings?.timezone ?? "UTC",
+          now,
+        );
+  const cleared = Boolean(config.deadLetterAt || config.lastError || config.lastErrorKind);
+  await db
+    .update(trackingConfigs)
+    .set({
+      lastError: null,
+      lastErrorKind: null,
+      lastErrorCode: null,
+      lastErrorAt: null,
+      retryCount: 0,
+      consecutiveEmptyRuns: 0,
+      deadLetterAt: null,
+      nextRunAt: config.enabled ? nextRunAt : null,
+      updatedAt: now,
+    })
+    .where(eq(trackingConfigs.id, config.id));
+  const [updatedAccount] = await db
+    .update(creatorPlatformAccounts)
+    .set({ updatedAt: now })
+    .where(eq(creatorPlatformAccounts.id, account.id))
+    .returning();
+  return {
+    account: updatedAccount ?? account,
+    nextRunAt: config.enabled ? nextRunAt.toISOString() : null,
+    cleared,
+  };
 }
 
 export interface SyncCreatorMetadataResult {

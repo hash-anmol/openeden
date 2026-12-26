@@ -15,6 +15,7 @@ import {
 import type { ScrapeKind } from "@/lib/scraping/types";
 import {
   DEFAULT_BUDGET_CAP_USD,
+  DEFAULT_CACHE_DEDUP_TTL_HOURS,
   MAX_BUDGET_CAP_USD,
   MIN_BUDGET_CAP_USD,
 } from "@/lib/scraping/constants";
@@ -38,6 +39,11 @@ export interface WorkspaceSettingsRecord {
   contributorOptIn: boolean;
   actorChoices: Record<string, { actor?: string; enabled?: boolean }>;
   scrapeCaps: ScrapeCaps;
+  dailyBudgetCapUsd: number | null;
+  scrapingPaused: boolean;
+  scrapingPausedAt: string | null;
+  scrapingPauseReason: string | null;
+  cacheDedupTtlHours: number;
 }
 
 export function validateApifyTokenFormat(token: string): string | null {
@@ -48,7 +54,14 @@ export function validateApifyTokenFormat(token: string): string | null {
   return null;
 }
 
+function parseOptionalNumeric(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function mapSettingsRow(row: Record<string, unknown>): WorkspaceSettingsRecord {
+  const rawTtl = Number(row.cache_dedup_ttl_hours);
   return {
     workspaceId: String(row.workspace_id),
     timezone: String(row.timezone ?? "UTC"),
@@ -61,6 +74,15 @@ export function mapSettingsRow(row: Record<string, unknown>): WorkspaceSettingsR
     contributorOptIn: Boolean(row.contributor_opt_in),
     actorChoices: normalizeActorOverrides(row.actor_choices),
     scrapeCaps: normalizeScrapeCaps(row.scrape_caps),
+    dailyBudgetCapUsd: parseOptionalNumeric(row.daily_budget_cap_usd),
+    scrapingPaused: Boolean(row.scraping_paused),
+    scrapingPausedAt: row.scraping_paused_at
+      ? new Date(String(row.scraping_paused_at)).toISOString()
+      : null,
+    scrapingPauseReason: row.scraping_pause_reason ? String(row.scraping_pause_reason) : null,
+    cacheDedupTtlHours: Number.isFinite(rawTtl)
+      ? Math.max(0, Math.min(720, Math.floor(rawTtl)))
+      : DEFAULT_CACHE_DEDUP_TTL_HOURS,
   };
 }
 

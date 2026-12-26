@@ -5,6 +5,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -52,12 +53,40 @@ export const trackingConfigs = pgTable(
     nextRunAt: timestamp("next_run_at", { withTimezone: true }),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     lastError: text("last_error"),
+    pinActive: boolean("pin_active").notNull().default(false),
+    consecutiveEmptyRuns: integer("consecutive_empty_runs").notNull().default(0),
+    retryCount: integer("retry_count").notNull().default(0),
+    lastErrorKind: text("last_error_kind"),
+    lastErrorCode: text("last_error_code"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    deadLetterAt: timestamp("dead_letter_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("tracking_configs_workspace_account_unique").on(t.workspaceId, t.accountId),
     index("tracking_configs_due_idx").on(t.enabled, t.nextRunAt),
+    index("tracking_configs_platform_idx").on(t.platform),
+  ],
+);
+
+export const platformCircuitBreakers = pgTable(
+  "platform_circuit_breakers",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    platform: text("platform").notNull(),
+    state: text("state").notNull().default("closed"),
+    consecutiveErrors: integer("consecutive_errors").notNull().default(0),
+    openedAt: timestamp("opened_at", { withTimezone: true }),
+    openUntil: timestamp("open_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.platform] }),
+    index("platform_circuit_breakers_workspace_idx").on(t.workspaceId, t.state),
   ],
 );
 

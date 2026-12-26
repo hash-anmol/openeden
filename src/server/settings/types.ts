@@ -2,6 +2,7 @@ import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
 import type { OutlierRules } from "@/lib/scoring";
 import type { ActiveYouTubeStrategy, YouTubeStrategySetting } from "@/lib/youtube/config";
 import type { ScrapeCaps } from "@/lib/scraping/run-plan";
+import type { GuardrailsSnapshot } from "@/lib/scraping/types";
 
 export type ActorOverride = { actor?: string; enabled?: boolean };
 export type ActorOverrideMap = Record<string, ActorOverride>;
@@ -19,6 +20,11 @@ export interface SettingsView {
   contributorOptIn: boolean;
   demoMode: boolean;
   scrapeCaps: ScrapeCaps;
+  dailyBudgetCapUsd: number | null;
+  scrapingPaused: boolean;
+  scrapingPausedAt: string | null;
+  scrapingPauseReason: string | null;
+  cacheDedupTtlHours: number;
 }
 
 export interface SettingsDraft {
@@ -135,6 +141,7 @@ export interface SettingsSnapshot {
     percent: number;
   };
   library: LibrarySettingsView;
+  guardrails: GuardrailsSnapshot;
   stats: {
     trackedCreators: number;
     enabledPlatforms: Platform[];

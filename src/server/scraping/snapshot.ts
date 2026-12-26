@@ -5,6 +5,7 @@ import { isPlatformOn, resolvePlatformActor } from "@/lib/scraping/run-plan";
 import { nextDailyRunAt } from "@/lib/scraping/time";
 import type { PlatformCard, ScrapingSnapshot } from "@/lib/scraping/types";
 import { getBudgetStatus } from "./budget";
+import { getScrapingGuardrails } from "./guardrails";
 import { listRuns } from "./run-service";
 import {
   ensureConnection,
@@ -20,10 +21,11 @@ export async function getScrapingSnapshot(
   const now = new Date();
   const { connection, settings } = await ensureConnection(workspaceId);
   const overrides = mergeActorOverrides(connection.actorConfig, settings.actorChoices);
-  const [budget, runs, library, countsRes, trackedRes, nextRunRes, workspaceRes] = await Promise.all([
+  const [budget, runs, library, guardrails, countsRes, trackedRes, nextRunRes, workspaceRes] = await Promise.all([
     getBudgetStatus(workspaceId, { now }),
     listRuns(workspaceId, 50),
     getLibrarySummary(workspaceId, settings),
+    getScrapingGuardrails(workspaceId, now),
     pool.query(
       `select
          (select count(*)::int from posts) as posts_total,
@@ -118,11 +120,14 @@ export async function getScrapingSnapshot(
       dailyTime: settings.dailyTime,
       timezone: settings.timezone,
       enabledPlatforms,
+      scrapingPaused: guardrails.paused,
+      pausedReason: guardrails.pauseReason,
     },
     runs,
     platforms,
     connection: connectionPublic,
     library,
+    guardrails,
     demoMode: settings.demoMode || isDemoMode(),
   };
 }

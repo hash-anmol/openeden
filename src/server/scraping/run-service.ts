@@ -2,12 +2,19 @@ import { pool } from "@/lib/db";
 import { isDemoMode } from "@/lib/env";
 import { PLATFORM_ORDER } from "@/lib/adapters/registry";
 import { normalizeActorOverrides, buildRunPlan, type PlanConfigInput } from "@/lib/scraping/run-plan";
-import { budgetWindow, roundUsd, withinBudget } from "@/lib/scraping/budget-math";
+import { budgetWindow, dailyBudgetWindow, roundUsd, withinBudget } from "@/lib/scraping/budget-math";
 import { MAX_WORKSPACE_CONCURRENT_RUNS, STEP_NAMES } from "@/lib/scraping/constants";
 import type { PublicRun, RunTrigger, ScrapeKind } from "@/lib/scraping/types";
 import * as queueModule from "@/server/jobs/queue";
 const { QUEUE } = queueModule;
-import { ActiveRunError, BudgetCapError, NotFoundError, WorkspaceConcurrencyError } from "./errors";
+import {
+  ActiveRunError,
+  BudgetCapError,
+  DailyBudgetCapError,
+  NotFoundError,
+  ScrapingPausedError,
+  WorkspaceConcurrencyError,
+} from "./errors";
 import { mapConnectionRow, mapRunRow } from "./mappers";
 import { mapSettingsRow } from "./settings";
 
@@ -159,7 +166,7 @@ async function findConfigsForScope(
 ): Promise<PlanConfigInput[]> {
   const configRes = await client.query(
     `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
-            tc.last_run_at, tc.next_run_at,
+            tc.last_run_at, tc.next_run_at, tc.dead_letter_at,
             a.creator_id, a.handle as account_handle, a.followers, a.median_views,
             a.enabled as account_enabled, a.include_reposts, a.profile_url,
             c.name as creator_name, c.bio, c.avatar_url
@@ -187,7 +194,11 @@ async function findConfigsForScope(
       medianViews:
         row.median_views === null || row.median_views === undefined ? null : Number(row.median_views),
       maxItems: Number(row.max_items ?? settings.maxPostsPerRun),
-      enabled: Boolean(row.enabled) && accountEnabled && Boolean(row.account_id),
+      enabled:
+        Boolean(row.enabled) &&
+        accountEnabled &&
+        Boolean(row.account_id) &&
+        !row.dead_letter_at,
       includeReposts: Boolean(row.include_reposts),
       profileUrl: row.profile_url ? String(row.profile_url) : null,
       lastRunAt: row.last_run_at ? new Date(String(row.last_run_at)) : null,
@@ -266,6 +277,10 @@ async function createOrMergeRun(
       );
     }
     const connection = mapConnectionRow(connRes.rows[0]);
+    const workspaceDemo = settings.demoMode || isDemoMode() || connection.status === "demo";
+    if (settings.scrapingPaused && !workspaceDemo) {
+      throw new ScrapingPausedError(settings.scrapingPauseReason);
+    }
 
     const configs = await findConfigsForScope(client, input.workspaceId, settings);
     const overrides = normalizeActorOverrides({
@@ -308,6 +323,23 @@ async function createOrMergeRun(
       const capUsd = connection.budgetCapUsd ?? settings.budgetCapUsd;
       if (!withinBudget(usedUsd, reserveUsd, capUsd)) {
         throw new BudgetCapError(roundUsd(usedUsd, 6), capUsd, reserveUsd);
+      }
+      if (settings.dailyBudgetCapUsd !== null && settings.dailyBudgetCapUsd > 0) {
+        const day = dailyBudgetWindow(now);
+        const dailyRes = await client.query(
+          `select coalesce(sum(amount_usd), 0)::text as total
+             from usage_events
+            where workspace_id = $1 and created_at >= $2 and created_at < $3`,
+          [input.workspaceId, day.start.toISOString(), day.end.toISOString()],
+        );
+        const dailyUsed = Number(dailyRes.rows[0]?.total ?? 0);
+        if (!withinBudget(dailyUsed, reserveUsd, settings.dailyBudgetCapUsd)) {
+          throw new DailyBudgetCapError(
+            roundUsd(dailyUsed, 6),
+            settings.dailyBudgetCapUsd,
+            reserveUsd,
+          );
+        }
       }
     };
 
