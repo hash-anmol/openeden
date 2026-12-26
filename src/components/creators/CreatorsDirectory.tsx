@@ -25,6 +25,11 @@ import {
 } from "@/lib/tags";
 import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
 import { TagFilterPills } from "@/components/tags/TagFilterPills";
+import {
+  ExploreHeader,
+  ExploreSearchRow,
+  ExploreToolbarEnd,
+} from "@/components/explore/ExploreTabs";
 import { AddCreatorModal } from "./AddCreatorModal";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
@@ -969,146 +974,170 @@ export function CreatorsDirectory({
         </div>
       </div>
 
-      <div className="toolbar">
-        <div className="input-wrap">
-          <CreatorIcon name="search" size={16} />
-          <input
-            id="creators-search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search creators, handles, bios…"
-            autoComplete="off"
-            aria-label="Search creators"
-          />
-        </div>
-        <div className="menu-wrap" data-creator-menu>
-          <button
-            type="button"
-            className="btn-select"
-            id="creator-type-btn"
-            aria-haspopup="menu"
-            aria-expanded={openMenu === "type"}
-            onClick={() => setOpenMenu((m) => (m === "type" ? null : "type"))}
-          >
-            Type: <b>{typeFilter === "all" ? "All types" : typeFilter}</b>{" "}
-            <CreatorIcon name="chevronDown" size={14} />
-          </button>
-          {openMenu === "type" ? (
-            <div className="menu" id="creator-type-menu" role="menu">
-              <div className="menu-label">Creator type</div>
+      <ExploreHeader id="creators-header">
+        <ExploreSearchRow>
+          <div className="search-wrap">
+            <span className="search-ico">
+              <CreatorIcon name="search" size={21} />
+            </span>
+            <input
+              className="search-input"
+              id="creators-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search creators, handles, bios…"
+              autoComplete="off"
+              aria-label="Search creators"
+            />
+            {query ? (
               <button
                 type="button"
-                className={`menu-item ${typeFilter === "all" ? "active" : ""}`}
-                role="menuitem"
-                onClick={() => {
-                  setTypeFilter("all");
-                  setOpenMenu(null);
-                }}
+                className="search-clear"
+                id="creators-search-clear"
+                title="Clear search"
+                aria-label="Clear creator search"
+                onClick={() => setQuery("")}
               >
-                All types
-                {typeFilter === "all" ? (
-                  <span className="mi-check">
-                    <CreatorIcon name="check" size={15} />
-                  </span>
-                ) : null}
+                <CreatorIcon name="x" size={12} />
               </button>
-              {typeOptions.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  className={`menu-item ${typeFilter === type ? "active" : ""}`}
-                  role="menuitem"
-                  onClick={() => {
-                    setTypeFilter(type);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {type}
-                  {typeFilter === type ? (
-                    <span className="mi-check">
-                      <CreatorIcon name="check" size={15} />
-                    </span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="toolbar-right">
-          <span style={{ fontSize: 12.5, color: "var(--dim)", whiteSpace: "nowrap" }}>
-            {filtered.length} {filtered.length === 1 ? "creator" : "creators"}
-          </span>
-          <div className="menu-wrap" data-creator-menu>
-            <button
-              type="button"
-              className="btn-select"
-              id="creator-sort-btn"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "sort"}
-              onClick={() => setOpenMenu((m) => (m === "sort" ? null : "sort"))}
-            >
-              Sort: <b>{DIRECTORY_SORT_LABELS[sortKey]}</b>{" "}
-              <CreatorIcon name="chevronDown" size={14} />
-            </button>
-            {openMenu === "sort" ? (
-              <div className="menu right" id="creator-sort-menu" role="menu">
-                <div className="menu-label">Sort creators by</div>
-                {SORT_MENU_KEYS.map((key) => (
+            ) : null}
+            <span className="search-divider" />
+            <div className="menu-wrap" data-creator-menu>
+              <button
+                type="button"
+                className={`platform-btn filter-trigger ${openMenu === "type" ? "active" : ""}`.trim()}
+                id="creator-type-btn"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "type"}
+                onClick={() => setOpenMenu((m) => (m === "type" ? null : "type"))}
+              >
+                <CreatorIcon name="sliders" size={14} /> Type:{" "}
+                <b>{typeFilter === "all" ? "All types" : typeFilter}</b>{" "}
+                <CreatorIcon name="chevronDown" size={13} />
+              </button>
+              {openMenu === "type" ? (
+                <div className="menu right" id="creator-type-menu" role="menu">
+                  <div className="menu-label">Creator type</div>
                   <button
-                    key={key}
                     type="button"
-                    className={`menu-item ${sortKey === key ? "active" : ""}`}
+                    className={`menu-item ${typeFilter === "all" ? "active" : ""}`}
                     role="menuitem"
-                    onClick={() => chooseSort(key)}
+                    onClick={() => {
+                      setTypeFilter("all");
+                      setOpenMenu(null);
+                    }}
                   >
-                    {DIRECTORY_SORT_LABELS[key]}
-                    {sortKey === key ? (
+                    All types
+                    {typeFilter === "all" ? (
                       <span className="mi-check">
                         <CreatorIcon name="check" size={15} />
                       </span>
                     ) : null}
                   </button>
-                ))}
-              </div>
-            ) : null}
+                  {typeOptions.map((type) => (
+                    <button
+                      key={type}
+                      type="button"
+                      className={`menu-item ${typeFilter === type ? "active" : ""}`}
+                      role="menuitem"
+                      onClick={() => {
+                        setTypeFilter(type);
+                        setOpenMenu(null);
+                      }}
+                    >
+                      {type}
+                      {typeFilter === type ? (
+                        <span className="mi-check">
+                          <CreatorIcon name="check" size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-          <div className="seg" id="creator-layout" role="group" aria-label="Layout">
-            <button
-              type="button"
-              className={layout === "grid" ? "active" : ""}
-              id="creator-layout-grid"
-              title="Card grid"
-              aria-label="Card grid"
-              aria-pressed={layout === "grid"}
-              onClick={() => setLayout("grid")}
-            >
-              <CreatorIcon name="grid" size={15} />
-            </button>
-            <button
-              type="button"
-              className={layout === "list" ? "active" : ""}
-              id="creator-layout-list"
-              title="Sortable list"
-              aria-label="Sortable list"
-              aria-pressed={layout === "list"}
-              onClick={() => setLayout("list")}
-            >
-              <CreatorIcon name="list" size={15} />
-            </button>
-          </div>
-        </div>
-      </div>
+          <ExploreToolbarEnd className="explore-header-actions">
+            <div className="seg" id="creator-layout" role="group" aria-label="Layout">
+              <button
+                type="button"
+                className={layout === "grid" ? "active" : ""}
+                id="creator-layout-grid"
+                title="Grid view"
+                aria-label="Grid view"
+                aria-pressed={layout === "grid"}
+                onClick={() => setLayout("grid")}
+              >
+                <CreatorIcon name="grid" size={15} />
+              </button>
+              <button
+                type="button"
+                className={layout === "list" ? "active" : ""}
+                id="creator-layout-list"
+                title="Table view"
+                aria-label="Table view"
+                aria-pressed={layout === "list"}
+                onClick={() => setLayout("list")}
+              >
+                <CreatorIcon name="list" size={15} />
+              </button>
+            </div>
+          </ExploreToolbarEnd>
+        </ExploreSearchRow>
 
-      <TagFilterPills
-        tags={tagOptions}
-        selected={selectedTags}
-        mode={tagMode}
-        onChange={updateTagFilters}
-        idPrefix="creators"
-        countKey="creatorCount"
-        label="Filter creators by tag"
-      />
+        <div className="explore-toolbar" id="creators-toolbar">
+          <div className="chips-scroller">
+            <TagFilterPills
+              tags={tagOptions}
+              selected={selectedTags}
+              mode={tagMode}
+              onChange={updateTagFilters}
+              idPrefix="creators"
+              countKey="creatorCount"
+              label="Filter creators by tag"
+            />
+          </div>
+          <ExploreToolbarEnd>
+            <span className="explore-result-count" id="creators-result-count">
+              {filtered.length} {filtered.length === 1 ? "creator" : "creators"}
+            </span>
+            <div className="menu-wrap" data-creator-menu>
+              <button
+                type="button"
+                className="sort-chip"
+                id="creator-sort-btn"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "sort"}
+                onClick={() => setOpenMenu((m) => (m === "sort" ? null : "sort"))}
+              >
+                Sort: <b>{DIRECTORY_SORT_LABELS[sortKey]}</b>{" "}
+                <CreatorIcon name="chevronDown" size={14} />
+              </button>
+              {openMenu === "sort" ? (
+                <div className="menu right" id="creator-sort-menu" role="menu">
+                  <div className="menu-label">Sort creators by</div>
+                  {SORT_MENU_KEYS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`menu-item ${sortKey === key ? "active" : ""}`}
+                      role="menuitem"
+                      onClick={() => chooseSort(key)}
+                    >
+                      {DIRECTORY_SORT_LABELS[key]}
+                      {sortKey === key ? (
+                        <span className="mi-check">
+                          <CreatorIcon name="check" size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </ExploreToolbarEnd>
+        </div>
+      </ExploreHeader>
 
       <div id="creators-results">
         {filtered.length === 0 ? (

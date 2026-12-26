@@ -7,13 +7,17 @@ import { Icon } from "@/components/ui";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
 import { AgentsProvider, useAgents } from "@/components/agents/AgentsProvider";
 import { AgentChatDrawer } from "@/components/agents/AgentChatDrawer";
+import { ExploreTabs, exploreTabForPath } from "@/components/explore/ExploreTabs";
 
 const NAV = [
-  { href: "/discover", label: "Discover", icon: "compass" },
-  { href: "/creators", label: "Creators", icon: "users" },
-  { href: "/lists", label: "Lists", icon: "list" },
-  { href: "/scraping", label: "Scraping", icon: "activity" },
-  { href: "/settings", label: "Settings", icon: "settings" },
+  {
+    href: "/discover",
+    label: "Explore",
+    icon: "compass",
+    prefixes: ["/discover", "/creators", "/lists"],
+  },
+  { href: "/scraping", label: "Scraping", icon: "activity", prefixes: ["/scraping"] },
+  { href: "/settings", label: "Settings", icon: "settings", prefixes: ["/settings"] },
 ] as const;
 
 export interface AppShellProps {
@@ -50,6 +54,10 @@ function AgentTopBarButton() {
   );
 }
 
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(prefix + "/");
+}
+
 export function AppShell({
   userName,
   userEmail,
@@ -61,13 +69,10 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
 
-  const active = NAV.find((n) => pathname === n.href || pathname.startsWith(n.href + "/")) ?? NAV[0];
-  const navCount = (href: string) => {
-    if (href === "/discover") return counts.posts.toLocaleString("en-US");
-    if (href === "/creators") return String(counts.creators);
-    if (href === "/lists") return String(counts.lists);
-    return null;
-  };
+  const active =
+    NAV.find((item) => item.prefixes.some((prefix) => matchesPrefix(pathname, prefix))) ??
+    NAV[0];
+  const exploreTab = exploreTabForPath(pathname);
 
   async function signOut() {
     await fetch("/api/auth/sign-out", { method: "POST" });
@@ -79,63 +84,90 @@ export function AppShell({
     <AgentsProvider>
       <div className="app-shell">
         <aside className="sidebar" aria-label="Primary navigation">
-        <div className="sb-top">
-          <Link href="/discover" className="sb-brand">
-            <span className="sb-brand-mark"><BrandMark size={16} /></span>
-            <span className="sb-brand-name">OpenEden</span>
-            <span className="sb-brand-oss">OSS</span>
-          </Link>
-        </div>
-        <nav className="sb-nav">
-          {NAV.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`sb-item ${active.href === item.href ? "active" : ""}`}
-              aria-current={active.href === item.href ? "page" : undefined}
-            >
-              <span className="sb-item-ico"><Icon name={item.icon} size={16} /></span>
-              <span>{item.label}</span>
-              {navCount(item.href) ? <span className="sb-item-count">{navCount(item.href)}</span> : null}
-              {item.href === "/scraping" ? <span className="sb-item-live"><i /> Live</span> : null}
-            </Link>
-          ))}
-        </nav>
-        <div className="sb-label">Workspace</div>
-        <div className="sb-sub" style={{ cursor: "default" }}>
-          <Icon name="check" size={13} />
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{workspaceName}</span>
-          <span className="dot-ok" />
-        </div>
-        <div className="sb-account">
-          <span className="sb-account-avatar">{(userName || "A").slice(0, 1).toUpperCase()}</span>
-          <div style={{ minWidth: 0 }}>
-            <div className="sb-account-name">{userName}</div>
-            <div className="sb-account-sub" title={userEmail}>{userEmail}</div>
-          </div>
-          <button className="sb-icon-btn sb-account-btn" title="Sign out" aria-label="Sign out" onClick={signOut}>
-            <Icon name="logout" size={14} />
-          </button>
-        </div>
-      </aside>
-      <div className="main-col">
-        <div className="tabs-bar">
-          <div className="tabs-inner">
-            <div className="tabs-left">
-              <span className="top-tab active">{active.label}</span>
-            </div>
-            <div className="tabs-right">
-              <AgentTopBarButton />
-              {demoMode ? <span className="demo-pill"><span className="dot" /> Demo mode</span> : null}
-              <span className="user-avatar" title={`${userName} · ${userEmail}`}>
-                {(userName || "A").slice(0, 2).toUpperCase()}
+          <div className="sb-top">
+            <Link href="/discover" className="sb-brand">
+              <span className="sb-brand-mark">
+                <BrandMark size={16} />
               </span>
+              <span className="sb-brand-name">OpenEden</span>
+              <span className="sb-brand-oss">OSS</span>
+            </Link>
+          </div>
+          <nav className="sb-nav" aria-label="Sections">
+            {NAV.map((item) => {
+              const isActive = active.href === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`sb-item ${isActive ? "active" : ""}`.trim()}
+                  aria-current={isActive ? "page" : undefined}
+                >
+                  <span className="sb-item-ico">
+                    <Icon name={item.icon} size={16} />
+                  </span>
+                  <span>{item.label}</span>
+                  {item.href === "/scraping" ? (
+                    <span className="sb-item-live">
+                      <i /> Live
+                    </span>
+                  ) : null}
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="sb-label">Workspace</div>
+          <div className="sb-sub" style={{ cursor: "default" }}>
+            <Icon name="check" size={13} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {workspaceName}
+            </span>
+            <span className="dot-ok" />
+          </div>
+          <div className="sb-account">
+            <span className="sb-account-avatar">{(userName || "A").slice(0, 1).toUpperCase()}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="sb-account-name">{userName}</div>
+              <div className="sb-account-sub" title={userEmail}>
+                {userEmail}
+              </div>
+            </div>
+            <button
+              className="sb-icon-btn sb-account-btn"
+              title="Sign out"
+              aria-label="Sign out"
+              onClick={signOut}
+            >
+              <Icon name="logout" size={14} />
+            </button>
+          </div>
+        </aside>
+        <div className="main-col">
+          <div className="tabs-bar">
+            <div className="tabs-inner">
+              <div className="tabs-left">
+                {exploreTab ? (
+                  <ExploreTabs pathname={pathname} counts={counts} />
+                ) : (
+                  <span className="top-tab active">{active.label}</span>
+                )}
+              </div>
+              <div className="tabs-right">
+                <AgentTopBarButton />
+                {demoMode ? (
+                  <span className="demo-pill">
+                    <span className="dot" /> Demo mode
+                  </span>
+                ) : null}
+                <span className="user-avatar" title={`${userName} · ${userEmail}`}>
+                  {(userName || "A").slice(0, 2).toUpperCase()}
+                </span>
+              </div>
             </div>
           </div>
+          <DemoModeBanner demoMode={demoMode} />
+          <main className="page">{children}</main>
         </div>
-        <DemoModeBanner demoMode={demoMode} />
-        <main className="page">{children}</main>
-      </div>
       </div>
       <AgentChatDrawer />
     </AgentsProvider>

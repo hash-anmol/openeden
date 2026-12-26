@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   useTransition,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -17,6 +16,7 @@ import {
   type DiscoverCategory,
   type DiscoverData,
   type DiscoverParams,
+  type DiscoverPlatform,
   type DiscoverPostView,
   type DiscoverSort,
 } from "@/lib/discover/types";
@@ -27,6 +27,7 @@ import {
   distributeMasonry,
   FORMAT_CHIP_LABELS,
   FORMAT_LABELS,
+  PLATFORM_LABELS,
   SORT_LABELS,
 } from "@/lib/discover/filters";
 import { formatDateTimeUtc, formatInt } from "@/lib/discover/format";
@@ -40,8 +41,14 @@ import { PackagingGallery } from "@/components/discover/PackagingGallery";
 import { DiscoverFeedSkeleton } from "@/components/discover/FeedSkeleton";
 import { DIcon } from "@/components/discover/icons";
 import { TagFilterPills } from "@/components/tags/TagFilterPills";
+import {
+  ExploreHeader,
+  ExploreSearchRow,
+  ExploreToolbarEnd,
+} from "@/components/explore/ExploreTabs";
+import { useMasonryColumns } from "@/components/explore/useMasonryColumns";
 
-type OpenMenu = "filters" | "posts" | "sort" | null;
+type OpenMenu = "filters" | "posts" | "platforms" | "sort" | null;
 
 const CATEGORY_CHIPS: {
   key: Exclude<DiscoverCategory, "all">;
@@ -65,24 +72,6 @@ const FORMAT_OPTIONS: { value: DiscoverParams["format"]; label: string }[] = [
   { value: "text", label: FORMAT_LABELS.text },
 ];
 
-function subscribeNarrow(callback: () => void) {
-  const query = window.matchMedia("(max-width: 1280px)");
-  query.addEventListener("change", callback);
-  return () => query.removeEventListener("change", callback);
-}
-
-function getNarrowSnapshot() {
-  return window.matchMedia("(max-width: 1280px)").matches;
-}
-
-function getNarrowServerSnapshot() {
-  return false;
-}
-
-function useIsNarrow() {
-  return useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot);
-}
-
 function MasonryFeed({
   posts,
   rules,
@@ -102,13 +91,17 @@ function MasonryFeed({
   onToggleSaved: (postId: string, nextSaved: boolean) => void;
   onToast?: (message: string) => void;
 }) {
-  const isNarrow = useIsNarrow();
+  const columnCount = useMasonryColumns();
   const columns = useMemo(
-    () => distributeMasonry(posts, isNarrow ? 2 : 4),
-    [posts, isNarrow],
+    () => distributeMasonry(posts, columnCount),
+    [posts, columnCount],
   );
   return (
-    <div className="masonry">
+    <div
+      className="masonry"
+      data-columns={columnCount}
+      style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
+    >
       {columns.map((column, index) => (
         <div className="m-col" key={index}>
           {column.map((post) => (
@@ -142,8 +135,10 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [queryInput, setQueryInput] = useState(serverParams.q);
   const [skeletonPending, setSkeletonPending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [isPending, startTransition] = useTransition();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set(data.savedPostIds));
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
@@ -162,6 +157,7 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
   }, []);
 
@@ -172,7 +168,10 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
   }, [serverParams]);
 
   useEffect(() => {
-    if (!isPending) setSkeletonPending(false);
+    if (!isPending) {
+      setSkeletonPending(false);
+      setRefreshing(false);
+    }
   }, [isPending]);
 
   useEffect(() => {
@@ -324,6 +323,8 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
         if (target.closest("#filters-pop") || target.closest("#filters-btn")) return;
       } else if (openMenu === "posts") {
         if (target.closest("#posts-menu") || target.closest("#posts-chip")) return;
+      } else if (openMenu === "platforms") {
+        if (target.closest("#platforms-menu") || target.closest("#platforms-chip")) return;
       } else if (openMenu === "sort") {
         if (target.closest("#sort-menu") || target.closest("#sort-chip")) return;
       }
@@ -368,320 +369,416 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
   }
 
   const filtersOpen = openMenu === "filters";
+  const allPlatformsSelected = activeParams.platforms.length === ALL_PLATFORMS.length;
+
+  function togglePlatform(platform: DiscoverPlatform) {
+    const selected = new Set(activeParams.platforms);
+    if (selected.has(platform)) selected.delete(platform);
+    else selected.add(platform);
+    applyPatch(
+      { platforms: ALL_PLATFORMS.filter((item) => selected.has(item)) },
+      { resetLimit: true },
+    );
+  }
+
+  function handleRefresh() {
+    setRefreshing(true);
+    showToast("Refreshing feed…");
+    startTransition(() => {
+      router.refresh();
+    });
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => setRefreshing(false), 800);
+  }
 
   return (
     <main className="page" id="page-discover">
-      <div className="search-row">
-        <div className="search-wrap">
-          <span className="search-ico">
-            <DIcon name="search" size={21} />
-          </span>
-          <input
-            className="search-input"
-            id="discover-search"
-            ref={searchInputRef}
-            value={queryInput}
-            onChange={(event) => setQueryInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                const trimmed = queryInput.trim();
-                if (trimmed !== activeRef.current.q) {
-                  applyPatch({ q: trimmed }, { resetLimit: true });
+      <ExploreHeader id="discover-header">
+        <ExploreSearchRow>
+          <div className="search-wrap">
+            <span className="search-ico">
+              <DIcon name="search" size={21} />
+            </span>
+            <input
+              className="search-input"
+              id="discover-search"
+              ref={searchInputRef}
+              value={queryInput}
+              onChange={(event) => setQueryInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  const trimmed = queryInput.trim();
+                  if (trimmed !== activeRef.current.q) {
+                    applyPatch({ q: trimmed }, { resetLimit: true });
+                  }
                 }
-              }
-            }}
-            placeholder="Search posts, creators, hooks…"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Search posts, creators, hooks"
-          />
-          {queryInput ? (
+              }}
+              placeholder="Search posts, creators, hooks…"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Search posts, creators, hooks"
+            />
+            {queryInput ? (
+              <button
+                type="button"
+                className="search-clear"
+                title="Clear search"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQueryInput("");
+                  applyPatch({ q: "" }, { resetLimit: true });
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <DIcon name="x" size={12} strokeWidth={2.4} />
+              </button>
+            ) : null}
             <button
               type="button"
-              className="search-clear"
-              title="Clear search"
-              aria-label="Clear search"
-              onClick={() => {
-                setQueryInput("");
-                applyPatch({ q: "" }, { resetLimit: true });
-                searchInputRef.current?.focus();
-              }}
+              className="search-spark"
+              title="Natural-language search (coming soon)"
+              aria-label="Natural-language search (coming soon)"
+              onClick={() => showToast("Natural-language search is coming soon.")}
             >
-              <DIcon name="x" size={12} strokeWidth={2.4} />
+              <DIcon name="sparkle" size={19} />
             </button>
+            <span className="search-divider" />
+            <button
+              type="button"
+              className={`platform-btn filter-trigger ${filtersOpen ? "active" : ""}`.trim()}
+              id="filters-btn"
+              aria-label={advCount > 0 ? `Open feed filters (${advCount} active)` : "Open feed filters"}
+              aria-haspopup="dialog"
+              aria-expanded={filtersOpen}
+              onClick={() => setOpenMenu(filtersOpen ? null : "filters")}
+            >
+              <DIcon name="sliders" size={15} />
+              <span>Filters</span>
+              {advCount > 0 ? (
+                <span className="fp-cnt" aria-hidden="true">
+                  {advCount}
+                </span>
+              ) : null}
+              <DIcon name="chevronDown" size={13} />
+            </button>
+          </div>
+          <ExploreToolbarEnd className="explore-header-actions">
+            <div className="seg" id="discover-layout" role="group" aria-label="Feed layout">
+              <button
+                type="button"
+                className={activeParams.layout === "masonry" ? "active" : ""}
+                id="layout-masonry"
+                title="Grid view"
+                aria-label="Grid view"
+                aria-pressed={activeParams.layout === "masonry"}
+                onClick={() => applyPatch({ layout: "masonry" }, { resetLimit: false })}
+              >
+                <DIcon name="grid" size={15} />
+              </button>
+              <button
+                type="button"
+                className={activeParams.layout === "list" ? "active" : ""}
+                id="layout-list"
+                title="Table view"
+                aria-label="Table view"
+                aria-pressed={activeParams.layout === "list"}
+                onClick={() => applyPatch({ layout: "list" }, { resetLimit: false })}
+              >
+                <DIcon name="list" size={15} />
+              </button>
+              {activeParams.platforms.includes("youtube") ? (
+                <button
+                  type="button"
+                  className={activeParams.layout === "packaging" ? "active" : ""}
+                  id="layout-packaging"
+                  title="Packaging view"
+                  aria-label="Packaging view"
+                  aria-pressed={activeParams.layout === "packaging"}
+                  onClick={() => applyPatch({ layout: "packaging" }, { resetLimit: false })}
+                >
+                  <DIcon name="image" size={15} />
+                </button>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className={`icon-action-btn ${refreshing ? "is-busy" : ""}`.trim()}
+              id="discover-refresh"
+              title="Refresh feed"
+              aria-label="Refresh feed"
+              onClick={handleRefresh}
+            >
+              <DIcon name="refresh" size={16} className={refreshing ? "discover-spin" : undefined} />
+            </button>
+          </ExploreToolbarEnd>
+          {filtersOpen ? (
+            <FilterPopover
+              params={activeParams}
+              counts={data.counts}
+              matchCount={data.total}
+              onPatch={(patch) => applyPatch(patch, { resetLimit: true })}
+              onReset={() =>
+                applyPatch(
+                  {
+                    format: "all",
+                    includeReplies: false,
+                    platforms: [...ALL_PLATFORMS],
+                    followersMin: null,
+                    followersMax: null,
+                    minOutlier: null,
+                    pctTop: null,
+                    withinDays: null,
+                  },
+                  { resetLimit: true },
+                )
+              }
+              onDone={() => setOpenMenu(null)}
+            />
           ) : null}
-          <button
-            type="button"
-            className="search-spark"
-            title="Natural-language search (coming soon)"
-            aria-label="Natural-language search (coming soon)"
-            onClick={() => showToast("Natural-language search is coming soon.")}
-          >
-            <DIcon name="sparkle" size={19} />
-          </button>
-          <span className="search-divider" />
-          <button
-            type="button"
-            className={`platform-btn ${filtersOpen ? "active" : ""}`.trim()}
-            id="filters-btn"
-            aria-label="Open feed filters"
-            aria-haspopup="dialog"
-            aria-expanded={filtersOpen}
-            onClick={() => setOpenMenu(filtersOpen ? null : "filters")}
-          >
-            <DIcon name="sliders" size={14} /> Free filters
-            {advCount > 0 ? (
-              <>
-                {" "}
-                <span className="fp-cnt">{advCount}</span>
-              </>
-            ) : null}{" "}
-            <DIcon name="chevronDown" size={13} />
-          </button>
-        </div>
-        {filtersOpen ? (
-          <FilterPopover
-            params={activeParams}
-            counts={data.counts}
-            matchCount={data.total}
-            onPatch={(patch) => applyPatch(patch, { resetLimit: true })}
-            onReset={() =>
-              applyPatch(
-                {
-                  format: "all",
-                  includeReplies: false,
-                  platforms: [...ALL_PLATFORMS],
-                  followersMin: null,
-                  followersMax: null,
-                  minOutlier: null,
-                  pctTop: null,
-                  withinDays: null,
-                },
-                { resetLimit: true },
-              )
-            }
-            onDone={() => setOpenMenu(null)}
-          />
-        ) : null}
-      </div>
+        </ExploreSearchRow>
 
-      <div className="chips-row" id="chips-row">
-        <div className="menu-wrap">
-          <button
-            type="button"
-            className="chip dropdown"
-            id="posts-chip"
-            aria-label={
-              activeParams.format === "all"
-                ? "All posts"
-                : FORMAT_CHIP_LABELS[activeParams.format]
-            }
-            aria-haspopup="menu"
-            aria-expanded={openMenu === "posts"}
-            onClick={() => setOpenMenu(openMenu === "posts" ? null : "posts")}
-          >
-            <DIcon name="list" size={16} />{" "}
-            {FORMAT_CHIP_LABELS[activeParams.format]}
-          </button>
-          {openMenu === "posts" ? (
-            <div className="menu" id="posts-menu" role="menu">
-              <div className="menu-label">Show in feed</div>
-              {FORMAT_OPTIONS.map((option) => {
-                const active =
-                  option.value === "all"
-                    ? activeParams.format === "all" && activeParams.category === "all"
-                    : activeParams.format === option.value;
-                return (
+        <div className="explore-toolbar" id="chips-row">
+          <div className="chips-scroller">
+            <div className="menu-wrap">
+              <button
+                type="button"
+                className="chip dropdown"
+                id="posts-chip"
+                aria-label={
+                  activeParams.format === "all"
+                    ? "All posts"
+                    : FORMAT_CHIP_LABELS[activeParams.format]
+                }
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "posts"}
+                onClick={() => setOpenMenu(openMenu === "posts" ? null : "posts")}
+              >
+                <DIcon name="list" size={15} />{" "}
+                {FORMAT_CHIP_LABELS[activeParams.format]}
+              </button>
+              {openMenu === "posts" ? (
+                <div className="menu" id="posts-menu" role="menu">
+                  <div className="menu-label">Show in feed</div>
+                  {FORMAT_OPTIONS.map((option) => {
+                    const active =
+                      option.value === "all"
+                        ? activeParams.format === "all" && activeParams.category === "all"
+                        : activeParams.format === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        id={option.value === "all" ? "chip-all" : `chip-all-${option.value}`}
+                        className={`menu-item ${active ? "active" : ""}`}
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setOpenMenu(null);
+                          setFormat(option.value, option.value === "all");
+                        }}
+                      >
+                        {option.label}
+                        {active ? (
+                          <span className="mi-check">
+                            <DIcon name="check" size={15} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                  <div className="menu-sep" />
                   <button
-                    key={option.value}
                     type="button"
-                    id={option.value === "all" ? "chip-all" : `chip-all-${option.value}`}
-                    className={`menu-item ${active ? "active" : ""}`}
-                    role="menuitemradio"
-                    aria-checked={active}
+                    className={`menu-item ${activeParams.includeReplies ? "active" : ""}`}
+                    role="menuitemcheckbox"
+                    aria-checked={activeParams.includeReplies}
                     onClick={() => {
                       setOpenMenu(null);
-                      setFormat(option.value, option.value === "all");
+                      applyPatch(
+                        { includeReplies: !activeParams.includeReplies },
+                        { resetLimit: true },
+                      );
                     }}
                   >
-                    {option.label}
-                    {active ? (
+                    Include authored replies
+                    {activeParams.includeReplies ? (
                       <span className="mi-check">
                         <DIcon name="check" size={15} />
                       </span>
                     ) : null}
                   </button>
-                );
-              })}
-              <div className="menu-sep" />
+                  <div className="menu-hint">
+                    Replies are hidden from the feed by default, but count toward each
+                    creator&apos;s median.
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="menu-wrap">
               <button
                 type="button"
-                className={`menu-item ${activeParams.includeReplies ? "active" : ""}`}
-                role="menuitemcheckbox"
-                aria-checked={activeParams.includeReplies}
-                onClick={() => {
-                  setOpenMenu(null);
-                  applyPatch(
-                    { includeReplies: !activeParams.includeReplies },
-                    { resetLimit: true },
-                  );
-                }}
+                className={`chip ${openMenu === "platforms" ? "active" : ""}`.trim()}
+                id="platforms-chip"
+                aria-label="Filter platforms"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "platforms"}
+                onClick={() => setOpenMenu(openMenu === "platforms" ? null : "platforms")}
               >
-                Include authored replies
-                {activeParams.includeReplies ? (
-                  <span className="mi-check">
-                    <DIcon name="check" size={15} />
-                  </span>
-                ) : null}
+                <DIcon name="filter" size={15} /> Platforms
+                <span className="chip-count">
+                  {allPlatformsSelected
+                    ? "All"
+                    : `${activeParams.platforms.length}/${ALL_PLATFORMS.length}`}
+                </span>
               </button>
-              <div className="menu-hint">
-                Replies are hidden from the feed by default, but count toward each
-                creator&apos;s median.
-              </div>
+              {openMenu === "platforms" ? (
+                <div className="menu" id="platforms-menu" role="menu" aria-label="Platforms">
+                  <div className="menu-label">Platforms</div>
+                  <button
+                    type="button"
+                    id="platform-chip-all"
+                    className={`menu-item ${allPlatformsSelected ? "active" : ""}`.trim()}
+                    role="menuitemcheckbox"
+                    aria-checked={allPlatformsSelected}
+                    onClick={() =>
+                      applyPatch({ platforms: [...ALL_PLATFORMS] }, { resetLimit: true })
+                    }
+                  >
+                    All platforms
+                    {allPlatformsSelected ? (
+                      <span className="mi-check">
+                        <DIcon name="check" size={15} />
+                      </span>
+                    ) : null}
+                  </button>
+                  {ALL_PLATFORMS.map((platform) => {
+                    const active = activeParams.platforms.includes(platform);
+                    return (
+                      <button
+                        key={platform}
+                        type="button"
+                        id={`platform-chip-${platform}`}
+                        className={`menu-item ${active ? "active" : ""}`.trim()}
+                        role="menuitemcheckbox"
+                        aria-checked={active}
+                        onClick={() => togglePlatform(platform)}
+                      >
+                        {PLATFORM_LABELS[platform]}
+                        {active ? (
+                          <span className="mi-check">
+                            <DIcon name="check" size={15} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
 
-        {activeParams.platforms.includes("youtube") ? (
-          <div
-            className="format-pills"
-            id="youtube-format-pills"
-            role="group"
-            aria-label="YouTube format"
-          >
-            {(["video", "reel"] as const).map((fmt) => {
-              const active = activeParams.format === fmt;
+            {activeParams.platforms.includes("youtube") ? (
+              <div
+                className="format-pills"
+                id="youtube-format-pills"
+                role="group"
+                aria-label="YouTube format"
+              >
+                {(["video", "reel"] as const).map((fmt) => {
+                  const active = activeParams.format === fmt;
+                  return (
+                    <button
+                      key={fmt}
+                      type="button"
+                      id={`chip-format-${fmt}`}
+                      className={`chip ${active ? "active" : ""}`.trim()}
+                      aria-pressed={active}
+                      onClick={() => setFormat(active ? "all" : fmt)}
+                    >
+                      <DIcon name={fmt === "video" ? "play" : "flame"} size={13} />{" "}
+                      {fmt === "video" ? "Videos" : "Shorts"}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {CATEGORY_CHIPS.map((chip) => {
+              const active = activeParams.category === chip.key;
+              const count = data.counts[chip.key];
               return (
                 <button
-                  key={fmt}
+                  key={chip.key}
                   type="button"
-                  id={`chip-format-${fmt}`}
-                  className={`chip ${active ? "active" : ""}`.trim()}
+                  className={`chip ${active ? chip.activeClass : ""}`.trim()}
+                  id={`chip-${chip.key}`}
                   aria-pressed={active}
-                  onClick={() => setFormat(active ? "all" : fmt)}
+                  onClick={() => toggleCategory(chip.key)}
                 >
-                  <DIcon name={fmt === "video" ? "play" : "flame"} size={13} />{" "}
-                  {fmt === "video" ? "Videos" : "Shorts"}
+                  <span className={`chip-ico ico-${chip.key}`}>
+                    <DIcon name={chip.icon} size={16} />
+                  </span>
+                  {chip.label}
+                  <span className="chip-count">{formatInt(count)}</span>
                 </button>
               );
             })}
+
+            <TagFilterPills
+              tags={data.tags ?? []}
+              selected={activeParams.tags ?? []}
+              mode={activeParams.tagMode ?? "any"}
+              onChange={(tags, tagMode) => applyPatch({ tags, tagMode }, { resetLimit: true })}
+              idPrefix="discover"
+              countKey="postCount"
+              label="Filter posts by tag"
+            />
           </div>
-        ) : null}
 
-        {CATEGORY_CHIPS.map((chip) => {
-          const active = activeParams.category === chip.key;
-          const count = data.counts[chip.key];
-          return (
-            <button
-              key={chip.key}
-              type="button"
-              className={`chip ${active ? chip.activeClass : ""}`.trim()}
-              id={`chip-${chip.key}`}
-              aria-pressed={active}
-              onClick={() => toggleCategory(chip.key)}
-            >
-              <span className={`chip-ico ico-${chip.key}`}>
-                <DIcon name={chip.icon} size={16} />
-              </span>
-              {chip.label}
-              <span className="chip-count">{formatInt(count)}</span>
-            </button>
-          );
-        })}
-
-        <span className="chips-spacer" />
-
-        <div className="menu-wrap">
-          <button
-            type="button"
-            className="sort-chip"
-            id="sort-chip"
-            aria-haspopup="menu"
-            aria-expanded={openMenu === "sort"}
-            onClick={() => setOpenMenu(openMenu === "sort" ? null : "sort")}
-          >
-            Sort: <b>{SORT_LABELS[activeParams.sort]}</b>{" "}
-            <DIcon name="chevronDown" size={14} />
-          </button>
-          {openMenu === "sort" ? (
-            <div className="menu right" id="sort-menu" role="menu">
-              <div className="menu-label">Sort posts by</div>
-              {SORT_OPTIONS.map((sort) => {
-                const active = activeParams.sort === sort;
-                return (
-                  <button
-                    key={sort}
-                    type="button"
-                    className={`menu-item ${active ? "active" : ""}`}
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => {
-                      setOpenMenu(null);
-                      applyPatch({ sort }, { resetLimit: false });
-                    }}
-                  >
-                    {SORT_LABELS[sort]}
-                    {active ? (
-                      <span className="mi-check">
-                        <DIcon name="check" size={15} />
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="seg" id="discover-layout" role="group" aria-label="Feed layout">
-          <button
-            type="button"
-            className={activeParams.layout === "masonry" ? "active" : ""}
-            id="layout-masonry"
-            title="Card grid"
-            aria-label="Card grid"
-            aria-pressed={activeParams.layout === "masonry"}
-            onClick={() => applyPatch({ layout: "masonry" }, { resetLimit: false })}
-          >
-            <DIcon name="grid" size={15} />
-          </button>
-          <button
-            type="button"
-            className={activeParams.layout === "list" ? "active" : ""}
-            id="layout-list"
-            title="Sortable list"
-            aria-label="Sortable list"
-            aria-pressed={activeParams.layout === "list"}
-            onClick={() => applyPatch({ layout: "list" }, { resetLimit: false })}
-          >
-            <DIcon name="list" size={15} />
-          </button>
-          {activeParams.platforms.includes("youtube") ? (
+          <div className="menu-wrap">
             <button
               type="button"
-              className={activeParams.layout === "packaging" ? "active" : ""}
-              id="layout-packaging"
-              title="Packaging view"
-              aria-label="Packaging view"
-              aria-pressed={activeParams.layout === "packaging"}
-              onClick={() => applyPatch({ layout: "packaging" }, { resetLimit: false })}
+              className="sort-chip"
+              id="sort-chip"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === "sort"}
+              onClick={() => setOpenMenu(openMenu === "sort" ? null : "sort")}
             >
-              <DIcon name="image" size={15} />
+              Sort: <b>{SORT_LABELS[activeParams.sort]}</b>{" "}
+              <DIcon name="chevronDown" size={14} />
             </button>
-          ) : null}
+            {openMenu === "sort" ? (
+              <div className="menu right" id="sort-menu" role="menu">
+                <div className="menu-label">Sort posts by</div>
+                {SORT_OPTIONS.map((sort) => {
+                  const active = activeParams.sort === sort;
+                  return (
+                    <button
+                      key={sort}
+                      type="button"
+                      className={`menu-item ${active ? "active" : ""}`}
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setOpenMenu(null);
+                        applyPatch({ sort }, { resetLimit: false });
+                      }}
+                    >
+                      {SORT_LABELS[sort]}
+                      {active ? (
+                        <span className="mi-check">
+                          <DIcon name="check" size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
-
-      <TagFilterPills
-        tags={data.tags ?? []}
-        selected={activeParams.tags ?? []}
-        mode={activeParams.tagMode ?? "any"}
-        onChange={(tags, tagMode) => applyPatch({ tags, tagMode }, { resetLimit: true })}
-        idPrefix="discover"
-        countKey="postCount"
-        label="Filter posts by tag"
-      />
+      </ExploreHeader>
 
       <div className="feed-meta" id="feed-meta">
         <span>

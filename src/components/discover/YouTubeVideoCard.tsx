@@ -21,6 +21,8 @@ import {
   resolveYouTubeThumbnail,
   YOUTUBE_PLACEHOLDER_THUMBNAIL,
 } from "@/lib/youtube/video";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { postAgentContext } from "@/lib/agents/context";
 import { AvatarImage } from "@/components/discover/SafeImage";
 import { BrandIcon, DIcon, VerifiedBadge } from "@/components/discover/icons";
 import { StudyTitleFrameButton } from "@/components/discover/StudyTitleFrameButton";
@@ -250,8 +252,27 @@ export function YouTubeVideoCard({
             </div>
           ) : null}
         </div>
-        {showSave || showPlatform ? (
+        {showSave || showPlatform || !postHref ? (
           <div className="post-head-right">
+            {!postHref ? (
+              <AgentSendButton
+                id={`ai-${post.id}`}
+                iconOnly
+                className="post-ai-btn"
+                title={`Quick action for ${creator.name}`}
+                context={postAgentContext({
+                  postId: post.id,
+                  postUrl: post.url,
+                  platform: "youtube",
+                  kind: post.kind,
+                  mediaKind: post.mediaKind ?? null,
+                  creatorHandle: creator.handle,
+                  creatorName: creator.name,
+                  title: (post.title?.trim() || post.text || "").slice(0, 80),
+                  excerpt: post.text,
+                })}
+              />
+            ) : null}
             {showSave ? (
               <button
                 type="button"
@@ -302,12 +323,15 @@ export function YouTubeVideoCard({
       <div className="post-foot">
         <span className="metric" title={`${formatNumber(post.views)} views`}>
           <DIcon name="eye" size={15} /> {formatNumber(post.views)}
+          <span className="metric-label">views</span>
         </span>
         <span className="metric" title={`${formatNumber(post.likes)} likes`}>
           <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
+          <span className="metric-label">likes</span>
         </span>
         <span className="metric" title={`${formatNumber(post.replies)} comments`}>
           <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
+          <span className="metric-label">comments</span>
         </span>
         <span className="badges">
           {showRatio ? (

@@ -43,6 +43,7 @@ import { CreatorAvatar } from "./CreatorAvatar";
 import { BrandIcon, CreatorIcon, VerifiedBadge } from "./icons";
 import { TrackingFields } from "./TrackingFields";
 import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
+import { useMasonryColumns } from "@/components/explore/useMasonryColumns";
 
 type ActiveTab = "top" | "all" | "lists" | "settings";
 type TopSort = "outlier" | "views" | "likes" | "newest";
@@ -70,9 +71,10 @@ function pickTrackingState(value: unknown): Partial<TrackingStateLike> {
   return out;
 }
 
-function distributeColumns(posts: ProfilePost[]): ProfilePost[][] {
-  const cols: ProfilePost[][] = [[], [], [], []];
-  const heights = [0, 0, 0, 0];
+function distributeColumns(posts: ProfilePost[], columnCount = 4): ProfilePost[][] {
+  const count = Math.max(1, Math.floor(columnCount));
+  const cols: ProfilePost[][] = Array.from({ length: count }, () => []);
+  const heights = Array.from({ length: count }, () => 0);
   for (const post of posts) {
     const isYouTubePost = Boolean(post.thumbnailUrl || post.title);
     const hasMedia = isYouTubePost || Boolean(mediaItem(post.media));
@@ -81,7 +83,7 @@ function distributeColumns(posts: ProfilePost[]): ProfilePost[][] {
     const mediaHeight = isYouTubePost ? 310 : hasMedia ? 250 : 0;
     const height = 118 + lines * 21 + mediaHeight;
     let best = 0;
-    for (let i = 1; i < 4; i++) {
+    for (let i = 1; i < count; i++) {
       if (heights[i] < heights[best]) best = i;
     }
     cols[best].push(post);
@@ -171,12 +173,15 @@ function ProfilePostCard({
         <div className="post-foot">
           <span className="metric">
             <CreatorIcon name="heart" size={15} /> {fmtNum(post.likes)}
+            <span className="metric-label">likes</span>
           </span>
           <span className="metric">
             <CreatorIcon name="reply" size={15} /> {fmtNum(post.replies)}
+            <span className="metric-label">comments</span>
           </span>
           <span className="metric">
             <CreatorIcon name="eye" size={15} /> {fmtNum(post.views)}
+            <span className="metric-label">views</span>
           </span>
           <span className="badges">
             {showRatio ? (
@@ -282,7 +287,11 @@ export function CreatorProfile({
   }, [topLevelPosts, topSort]);
 
   const visibleTopPosts = useMemo(() => sortedTopPosts.slice(0, 18), [sortedTopPosts]);
-  const masonryColumns = useMemo(() => distributeColumns(visibleTopPosts), [visibleTopPosts]);
+  const masonryColumnCount = useMasonryColumns();
+  const masonryColumns = useMemo(
+    () => distributeColumns(visibleTopPosts, masonryColumnCount),
+    [visibleTopPosts, masonryColumnCount],
+  );
 
   const sortedAllPosts = useMemo(() => {
     const sign = allSortDir === "asc" ? 1 : -1;
@@ -624,7 +633,12 @@ export function CreatorProfile({
               <span>Median {fmtInt(account.medianViews)} views</span>
             </span>
           </div>
-          <div className="masonry" id="profile-posts-masonry">
+          <div
+            className="masonry"
+            id="profile-posts-masonry"
+            data-columns={masonryColumnCount}
+            style={{ gridTemplateColumns: `repeat(${masonryColumnCount}, minmax(0, 1fr))` }}
+          >
             {masonryColumns.map((column, index) => (
               <div className="m-col" key={index}>
                 {column.map((post) => (

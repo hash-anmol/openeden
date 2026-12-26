@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Toast } from "@/components/ui";
 import type { ListKind, ListSummaryView } from "@/server/lists/types";
@@ -9,6 +9,20 @@ import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
 import { resolveMediaDisplayUrl } from "@/lib/media/urls";
 import { fmtDate, initialOf } from "./format";
+import {
+  ExploreHeader,
+  ExploreSearchRow,
+  ExploreToolbarEnd,
+} from "@/components/explore/ExploreTabs";
+
+type ListKindFilter = "all" | ListKind;
+type ListSortKey = "updated" | "name" | "items";
+
+const LIST_SORT_LABELS: Record<ListSortKey, string> = {
+  updated: "Recently updated",
+  name: "Name",
+  items: "Most items",
+};
 
 export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] }) {
   const router = useRouter();
@@ -19,13 +33,58 @@ export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] 
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [listQuery, setListQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<ListKindFilter>("all");
+  const [sortKey, setSortKey] = useState<ListSortKey>("updated");
+  const [openMenu, setOpenMenu] = useState<"filter" | "sort" | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    function onPointerDown(event: PointerEvent) {
+      if (headerRef.current && !headerRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenMenu(null);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const visibleLists = useMemo(() => {
+    const q = listQuery.trim().toLowerCase();
+    let rows = initialLists;
+    if (kindFilter !== "all") rows = rows.filter((list) => list.kind === kindFilter);
+    if (q) {
+      rows = rows.filter((list) =>
+        [list.name, list.description].join(" ").toLowerCase().includes(q),
+      );
+    }
+    const sorted = [...rows];
+    if (sortKey === "name") {
+      sorted.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sortKey === "items") {
+      sorted.sort(
+        (a, b) => b.postCount + b.creatorCount - (a.postCount + a.creatorCount),
+      );
+    } else {
+      sorted.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    }
+    return sorted;
+  }, [initialLists, kindFilter, listQuery, sortKey]);
 
   function openCreate() {
     setName("");
@@ -98,6 +157,135 @@ export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] 
         </div>
       </div>
 
+      <div ref={headerRef}>
+        <ExploreHeader id="lists-header">
+          <ExploreSearchRow>
+            <div className="search-wrap">
+              <span className="search-ico">
+                <LIcon name="search" size={21} />
+              </span>
+              <input
+                className="search-input"
+                id="lists-search"
+                value={listQuery}
+                onChange={(event) => setListQuery(event.target.value)}
+                placeholder="Search lists by name or description…"
+                autoComplete="off"
+                aria-label="Search lists"
+              />
+              {listQuery ? (
+                <button
+                  type="button"
+                  className="search-clear"
+                  id="lists-search-clear"
+                  title="Clear search"
+                  aria-label="Clear list search"
+                  onClick={() => setListQuery("")}
+                >
+                  <LIcon name="x" size={12} />
+                </button>
+              ) : null}
+              <span className="search-divider" />
+              <button
+                type="button"
+                className={`platform-btn filter-trigger ${openMenu === "filter" ? "active" : ""}`.trim()}
+                id="lists-filter-btn"
+                aria-label="Filter lists by type"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "filter"}
+                onClick={() => setOpenMenu((current) => (current === "filter" ? null : "filter"))}
+              >
+                <LIcon name="filter" size={14} />
+                <span>
+                  {kindFilter === "all"
+                    ? "All lists"
+                    : kindFilter === "posts"
+                      ? "Posts lists"
+                      : "Creator lists"}
+                </span>
+                <LIcon name="chevronDown" size={13} />
+              </button>
+              {openMenu === "filter" ? (
+                <div className="menu right" id="lists-filter-menu" role="menu">
+                  <div className="menu-label">List type</div>
+                  {(
+                    [
+                      { key: "all", label: "All lists" },
+                      { key: "posts", label: "Posts lists" },
+                      { key: "creators", label: "Creator lists" },
+                    ] as const
+                  ).map((option) => (
+                    <button
+                      key={option.key}
+                      type="button"
+                      id={`lists-filter-${option.key}`}
+                      className={`menu-item ${kindFilter === option.key ? "active" : ""}`.trim()}
+                      role="menuitemradio"
+                      aria-checked={kindFilter === option.key}
+                      onClick={() => {
+                        setKindFilter(option.key);
+                        setOpenMenu(null);
+                      }}
+                    >
+                      {option.label}
+                      {kindFilter === option.key ? (
+                        <span className="mi-check">
+                          <LIcon name="check" size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <ExploreToolbarEnd className="explore-header-actions">
+              <span className="explore-result-count" id="lists-result-count">
+                {visibleLists.length} {visibleLists.length === 1 ? "list" : "lists"}
+              </span>
+              <div className="menu-wrap">
+                <button
+                  type="button"
+                  className="sort-chip"
+                  id="lists-sort-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === "sort"}
+                  onClick={() => setOpenMenu((current) => (current === "sort" ? null : "sort"))}
+                >
+                  Sort: <b>{LIST_SORT_LABELS[sortKey]}</b>{" "}
+                  <LIcon name="chevronDown" size={14} />
+                </button>
+                {openMenu === "sort" ? (
+                  <div className="menu right" id="lists-sort-menu" role="menu">
+                    <div className="menu-label">Sort lists by</div>
+                    {(Object.keys(LIST_SORT_LABELS) as ListSortKey[]).map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        id={`lists-sort-${key}`}
+                        className={`menu-item ${sortKey === key ? "active" : ""}`.trim()}
+                        role="menuitemradio"
+                        aria-checked={sortKey === key}
+                        onClick={() => {
+                          setSortKey(key);
+                          setOpenMenu(null);
+                        }}
+                      >
+                        {LIST_SORT_LABELS[key]}
+                        {sortKey === key ? (
+                          <span className="mi-check">
+                            <LIcon name="check" size={15} />
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </ExploreToolbarEnd>
+          </ExploreSearchRow>
+        </ExploreHeader>
+      </div>
+
       {initialLists.length === 0 ? (
         <div className="empty-state">
           <LIcon name="folder" size={30} />
@@ -109,9 +297,27 @@ export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] 
             </button>
           </div>
         </div>
+      ) : visibleLists.length === 0 ? (
+        <div className="empty-state" id="lists-empty-filtered">
+          <LIcon name="search" size={30} />
+          <h3>No lists match</h3>
+          <p>Try a different search or list type.</p>
+          <div style={{ marginTop: 14 }}>
+            <button
+              className="btn sm"
+              type="button"
+              onClick={() => {
+                setListQuery("");
+                setKindFilter("all");
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="list-grid" id="lists-grid">
-          {initialLists.map((list) => (
+          {visibleLists.map((list) => (
             <Link
               key={list.id}
               href={`/lists/${list.id}`}

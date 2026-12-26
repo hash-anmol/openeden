@@ -303,12 +303,15 @@ export function PostCard({
           <div className="post-foot">
             <span className="metric" title={`${formatNumber(post.likes)} likes`}>
               <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
+              <span className="metric-label">likes</span>
             </span>
-            <span className="metric" title={`${formatNumber(post.replies)} replies`}>
+            <span className="metric" title={`${formatNumber(post.replies)} comments`}>
               <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
+              <span className="metric-label">comments</span>
             </span>
             <span className="metric" title={`${formatNumber(post.views)} views`}>
               <DIcon name="eye" size={15} /> {formatNumber(post.views)}
+              <span className="metric-label">views</span>
             </span>
             <span className="badges">
               {showRatio ? (
