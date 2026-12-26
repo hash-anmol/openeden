@@ -66,9 +66,21 @@ export const DEFAULT_DISCOVER_PARAMS: DiscoverParams = {
   tagMode: "any",
 };
 
+export interface DiscoverMediaItem {
+  type?: string;
+  src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+}
+
 export interface DiscoverMedia {
   type?: string;
   src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+  items?: DiscoverMediaItem[];
+  variant?: string;
+  pageCount?: number;
 }
 
 export interface DiscoverCreator {

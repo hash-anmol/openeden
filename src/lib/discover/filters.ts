@@ -554,21 +554,28 @@ export interface OutlierMathSummary {
 }
 
 export function buildOutlierMath(input: {
-  views: number | null;
+  views?: number | null;
+  value?: number | null;
+  metricLabel?: string;
   multiple: number | null;
   baseline: DiscoverBaselineInfo | null;
   percentile: number | null;
   totalPosts: number;
   fallbackMedian?: number | null;
 }): OutlierMathSummary {
-  const { views, multiple, baseline, percentile, totalPosts } = input;
+  const metricLabel = input.metricLabel?.trim() || "views";
+  const value = input.value !== undefined ? input.value : (input.views ?? null);
+  const { multiple, baseline, percentile, totalPosts } = input;
   const median = baseline?.median ?? input.fallbackMedian ?? null;
   const pct = percentileLabel(percentile);
-  const pctTail = pct ? ` ${pct} of all ${formatInt(totalPosts)} posts by views.` : "";
-  if (views === null) {
+  const pctTail = pct ? ` ${pct} of all ${formatInt(totalPosts)} posts by ${metricLabel}.` : "";
+  if (value === null) {
     return {
       headline: "—",
-      formula: "No view count captured for this post.",
+      formula:
+        metricLabel === "views"
+          ? "No view count captured for this post."
+          : `No ${metricLabel} count captured for this post.`,
       detail: pct ? `Percentile:${pctTail.trim()}` : "",
     };
   }
@@ -590,7 +597,7 @@ export function buildOutlierMath(input: {
   if (methodVersion) baselineBits.push(methodVersion);
   return {
     headline: formatRatio(multiple),
-    formula: `${formatInt(views)} views ÷ ${formatInt(median)} creator median = ${formatRatio(multiple)}`,
+    formula: `${formatInt(value)} ${metricLabel} ÷ ${formatInt(median)} creator median = ${formatRatio(multiple)}`,
     detail: `Baseline: ${baselineBits.join(" · ")}.${pctTail}`,
   };
 }

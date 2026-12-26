@@ -59,6 +59,8 @@ export interface NormalizedMedia {
   url?: string | null;
   thumbnailUrl?: string | null;
   items: NormalizedMediaItem[];
+  variant?: "document" | "article" | "reel";
+  pageCount?: number;
 }
 
 export type NormalizedMediaKind = "video" | "short" | "image" | "carousel" | "text";

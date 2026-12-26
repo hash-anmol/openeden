@@ -1,6 +1,5 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -37,6 +36,7 @@ import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
 import { TagChip } from "@/components/tags/TagPicker";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
+import { SafeImage } from "@/components/discover/SafeImage";
 import { CreatorAvatar } from "./CreatorAvatar";
 import { BrandIcon, CreatorIcon, VerifiedBadge } from "./icons";
 import { TrackingFields } from "./TrackingFields";
@@ -153,7 +153,7 @@ function ProfilePostCard({
         ) : null}
         {media ? (
           <div className="post-media">
-            <img src={media.src} alt="" loading="lazy" />
+            <SafeImage src={media.src} alt="" loading="lazy" />
             {media.type === "video" ? (
               <>
                 <div className="media-pill">Video</div>

@@ -264,7 +264,35 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     ],
     "image",
   );
-  const media = buildPostMedia(mediaItems);
+  const hasDocument = Boolean(
+    document &&
+      (Array.isArray(document.coverPages) ||
+        typeof document.totalPageCount === "number" ||
+        (typeof document.title === "string" && document.title.trim() !== "")),
+  );
+  const hasArticle = Boolean(
+    article &&
+      ((typeof article.title === "string" && article.title.trim() !== "") ||
+        (typeof article.link === "string" && article.link.trim() !== "") ||
+        article.image ||
+        article.thumbnail),
+  );
+  const documentPageCount =
+    hasDocument && typeof document?.totalPageCount === "number" && Number.isFinite(document.totalPageCount)
+      ? document.totalPageCount
+      : undefined;
+  const media = buildPostMedia(
+    mediaItems,
+    hasDocument
+      ? {
+          type: "carousel",
+          variant: "document",
+          ...(documentPageCount !== undefined ? { pageCount: documentPageCount } : {}),
+        }
+      : hasArticle
+        ? { variant: "article" }
+        : undefined,
+  );
 
   const metrics = emptyMetrics();
   const reactionSum = sumReactionCounts(pickValue(engagement, ["reactions"]) ?? raw.reactions);

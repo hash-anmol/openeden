@@ -12,6 +12,7 @@ import {
   ratioTier,
 } from "@/lib/discover/format";
 import { categoryFlagsForPost } from "@/lib/discover/filters";
+import { AvatarImage } from "@/components/discover/SafeImage";
 import { DIcon, VerifiedBadge } from "@/components/discover/icons";
 
 function sortForColumn(column: string): DiscoverSort | null {
@@ -94,9 +95,6 @@ export function PostTable({
               );
               const pct = percentileLabel(post.percentile);
               const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
-              const initial = (creator.name || creator.handle || "?")
-                .slice(0, 1)
-                .toUpperCase();
               const isNewsletter = post.platform === "substack";
               const rowKind = isNewsletter
                 ? "Newsletter"
@@ -147,12 +145,12 @@ export function PostTable({
                       className="tbl-creator"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {creator.avatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img className="avatar sm" src={creator.avatarUrl} alt="" />
-                      ) : (
-                        <span className="avatar sm avatar-fallback">{initial}</span>
-                      )}
+                      <AvatarImage
+                        className="avatar sm"
+                        src={creator.avatarUrl}
+                        name={creator.name}
+                        handle={creator.handle}
+                      />
                       <span>
                         <span className="tc-name">
                           {creator.name}

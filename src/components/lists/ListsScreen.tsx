@@ -7,6 +7,7 @@ import { Toast } from "@/components/ui";
 import type { ListKind, ListSummaryView } from "@/server/lists/types";
 import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
+import { resolveMediaDisplayUrl } from "@/lib/media/urls";
 import { fmtDate, initialOf } from "./format";
 
 export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] }) {
@@ -143,9 +144,16 @@ export function ListsScreen({ initialLists }: { initialLists: ListSummaryView[] 
               </div>
               <div className="list-avatars">
                 {list.creatorAvatars.map((creator) =>
-                  creator.avatarUrl ? (
+                  resolveMediaDisplayUrl(creator.avatarUrl) ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img key={creator.id} src={creator.avatarUrl} alt="" />
+                    <img
+                      key={creator.id}
+                      src={resolveMediaDisplayUrl(creator.avatarUrl) ?? undefined}
+                      alt=""
+                      onError={(event) => {
+                        event.currentTarget.style.display = "none";
+                      }}
+                    />
                   ) : (
                     <span
                       key={creator.id}

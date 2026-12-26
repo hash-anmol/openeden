@@ -17,6 +17,7 @@ import {
 import { categoryFlagsForPost } from "@/lib/discover/filters";
 import { tagColorClass } from "@/lib/tags";
 import { MediaBlock } from "@/components/discover/MediaBlock";
+import { AvatarImage } from "@/components/discover/SafeImage";
 import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
 import { platformTooltip } from "@/lib/discover/format";
@@ -105,7 +106,6 @@ export function PostCard({
   const showRatio = post.multiple !== null && post.multiple >= 1.5;
   const pct = percentileLabel(post.percentile);
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
-  const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
   const platformLabel = platformTooltip(post.platform);
   const isNewsletter = post.platform === "substack";
   const articleTitle = post.title?.trim() || "";
@@ -151,12 +151,12 @@ export function PostCard({
           aria-label={`Open ${creator.name} profile`}
           tabIndex={-1}
         >
-          {creator.avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img className="avatar" src={creator.avatarUrl} alt="" />
-          ) : (
-            <span className="avatar avatar-fallback">{initial}</span>
-          )}
+          <AvatarImage
+            className="avatar"
+            src={creator.avatarUrl}
+            name={creator.name}
+            handle={creator.handle}
+          />
         </Link>
         <div className="post-who">
           <Link
@@ -225,7 +225,12 @@ export function PostCard({
       {isNewsletter ? (
         <>
           {post.media ? (
-            <MediaBlock media={post.media} className="newsletter-cover" />
+            <MediaBlock
+              media={post.media}
+              platform={post.platform}
+              kind={post.kind}
+              className="newsletter-cover"
+            />
           ) : (
             <div className="newsletter-cover-fallback" aria-hidden="true">
               <DIcon name="book" size={22} />
@@ -273,7 +278,9 @@ export function PostCard({
               ))}
             </div>
           ) : null}
-          {post.media ? <MediaBlock media={post.media} /> : null}
+          {post.media ? (
+            <MediaBlock media={post.media} platform={post.platform} kind={post.kind} />
+          ) : null}
           <div className="post-foot">
             <span className="metric" title={`${formatNumber(post.likes)} likes`}>
               <DIcon name="heart" size={15} /> {formatNumber(post.likes)}

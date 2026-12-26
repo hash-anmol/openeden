@@ -68,6 +68,7 @@ interface PostRow {
   id: string;
   platform: string;
   platformPostId: string;
+  kind: string;
   title: string | null;
   text: string;
   url: string | null;
@@ -118,7 +119,7 @@ function mapTranscriptRow(row: Record<string, unknown>): TranscriptRecord {
 
 async function loadPost(postId: string): Promise<PostRow | null> {
   const res = await pool.query(
-    `select id, platform, platform_post_id, title, text, url
+    `select id, platform, platform_post_id, kind, title, text, url
        from posts
       where id = $1
       limit 1`,
@@ -130,6 +131,7 @@ async function loadPost(postId: string): Promise<PostRow | null> {
     id: String(row.id),
     platform: String(row.platform),
     platformPostId: String(row.platform_post_id),
+    kind: String(row.kind ?? "post"),
     title: row.title ? String(row.title) : null,
     text: String(row.text ?? ""),
     url: row.url ? String(row.url) : null,

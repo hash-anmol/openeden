@@ -15,6 +15,8 @@ import type {
   ListDetailView,
   ListPostView,
 } from "@/server/lists/types";
+import { resolveMediaDisplayUrl } from "@/lib/media/urls";
+import { SafeImage } from "@/components/discover/SafeImage";
 import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
@@ -114,11 +116,21 @@ function Avatar({
   name: string;
   size?: "sm" | "md" | "lg";
 }) {
+  const [failed, setFailed] = useState(false);
   const className =
     size === "sm" ? "avatar sm" : size === "lg" ? "avatar lg" : "avatar";
-  if (url) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img className={className} src={url} alt="" loading="lazy" />;
+  const resolved = resolveMediaDisplayUrl(url);
+  if (resolved && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        className={className}
+        src={resolved}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    );
   }
   return <span className={`${className} avatar-fallback`}>{initialOf(name)}</span>;
 }
@@ -179,8 +191,7 @@ function PostCard({
         </Link>
         {post.media ? (
           <div className="post-media">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={post.media.src} alt="" loading="lazy" />
+            <SafeImage src={post.media.src} alt="" loading="lazy" />
             {post.media.type === "video" ? (
               <>
                 <div className="media-pill">{mediaLabel(post.media.type)}</div>
