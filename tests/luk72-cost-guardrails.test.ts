@@ -764,7 +764,7 @@ describe.skipIf(!dbAvailable)("LUK-72 database guardrails", () => {
     const guardrails = await getScrapingGuardrails(workspaceId);
     expect(guardrails.cacheDedupTtlHours).toBe(12);
     expect(guardrails.projectedBackfill.unscrapedCreators).toBe(3);
-    expect(guardrails.circuitBreakers).toHaveLength(4);
+    expect(guardrails.circuitBreakers).toHaveLength(5);
   });
 
   it("idempotent post upsert never duplicates (platform, post_id) rows on retry", async () => {

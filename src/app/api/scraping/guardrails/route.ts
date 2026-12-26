@@ -25,7 +25,7 @@ const PatchBody = z
 const PostBody = z
   .object({
     action: z.literal("reset_circuit"),
-    platform: z.enum(["x", "linkedin", "instagram", "youtube"]),
+    platform: z.enum(["x", "linkedin", "instagram", "youtube", "substack"]),
   })
   .strict();
 

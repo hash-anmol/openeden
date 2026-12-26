@@ -5,6 +5,7 @@ import type { DiscoverPostView } from "@/lib/discover/types";
 import type { OutlierRules } from "@/lib/scoring";
 import {
   creatorTypeClass,
+  formatDateShort,
   formatNumber,
   formatRatio,
   linkifySegments,
@@ -82,6 +83,17 @@ export function PostCard({
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
   const platformLabel = platformDisplayName(post.platform);
+  const isNewsletter = post.platform === "substack";
+  const articleTitle = post.title?.trim() || "";
+  const articleSubtitle = post.subtitle?.trim() || "";
+  const articleExcerpt = post.excerpt?.trim() || post.text;
+  const articleExcerptBody =
+    articleSubtitle &&
+    articleExcerpt &&
+    articleSubtitle.toLowerCase() === articleExcerpt.toLowerCase()
+      ? ""
+      : articleExcerpt;
+  const readingTimeMinutes = post.readingTimeMinutes ?? 1;
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget) return;
@@ -93,7 +105,7 @@ export function PostCard({
 
   return (
     <article
-      className={`post-card ${post.media ? "media-card" : ""}`}
+      className={`post-card ${post.media ? "media-card" : ""} ${isNewsletter ? "newsletter-card" : ""}`.trim()}
       id={`post-${post.id}`}
       tabIndex={0}
       role="article"
@@ -134,6 +146,7 @@ export function PostCard({
           </Link>
           <div className="post-sub">
             @{creator.handle} · {relativeTime(post.postedAt, asOfISO)}
+            {isNewsletter && post.author ? ` · ${post.author}` : ""}
             {post.kind === "quote" ? " · quoted" : ""}
           </div>
           {creator.type ? (
@@ -174,31 +187,64 @@ export function PostCard({
           </span>
         </div>
       </div>
-      <PostText text={post.text} />
-      {post.media ? <MediaBlock media={post.media} /> : null}
-      <div className="post-foot">
-        <span className="metric" title={`${formatNumber(post.likes)} likes`}>
-          <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
-        </span>
-        <span className="metric" title={`${formatNumber(post.replies)} replies`}>
-          <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
-        </span>
-        <span className="metric" title={`${formatNumber(post.views)} views`}>
-          <DIcon name="eye" size={15} /> {formatNumber(post.views)}
-        </span>
-        <span className="badges">
-          {showRatio ? (
-            <span className={`badge ratio ${ratioTier(post.multiple)}`.trim()}>
-              {formatRatio(post.multiple)}
+      {isNewsletter ? (
+        <>
+          {post.media ? (
+            <MediaBlock media={post.media} className="newsletter-cover" />
+          ) : (
+            <div className="newsletter-cover-fallback" aria-hidden="true">
+              <DIcon name="book" size={22} />
+              <span>{creator.name}</span>
+            </div>
+          )}
+          <div className="newsletter-body">
+            <h3 className="newsletter-title">{articleTitle || articleExcerpt || "Untitled newsletter"}</h3>
+            {articleSubtitle ? <div className="newsletter-sub">{articleSubtitle}</div> : null}
+            {articleExcerptBody ? (
+              <PostText text={articleExcerptBody} className="newsletter-excerpt" />
+            ) : null}
+          </div>
+          <div className="post-foot newsletter-foot">
+            <span className="metric">
+              <DIcon name="clock" size={14} /> {readingTimeMinutes} min read
             </span>
-          ) : null}
-          {pct ? (
-            <span className={`badge pct ${percentileTier(post.percentile)}`}>
-              {pct}
+            <span className="metric">{formatDateShort(post.postedAt)}</span>
+            <span className="badges">
+              <span className="newsletter-badge">
+                <BrandIcon name="substack" size={11} /> Newsletter · RSS
+              </span>
             </span>
-          ) : null}
-        </span>
-      </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <PostText text={post.text} />
+          {post.media ? <MediaBlock media={post.media} /> : null}
+          <div className="post-foot">
+            <span className="metric" title={`${formatNumber(post.likes)} likes`}>
+              <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
+            </span>
+            <span className="metric" title={`${formatNumber(post.replies)} replies`}>
+              <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
+            </span>
+            <span className="metric" title={`${formatNumber(post.views)} views`}>
+              <DIcon name="eye" size={15} /> {formatNumber(post.views)}
+            </span>
+            <span className="badges">
+              {showRatio ? (
+                <span className={`badge ratio ${ratioTier(post.multiple)}`.trim()}>
+                  {formatRatio(post.multiple)}
+                </span>
+              ) : null}
+              {pct ? (
+                <span className={`badge pct ${percentileTier(post.percentile)}`}>
+                  {pct}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        </>
+      )}
     </article>
   );
 }

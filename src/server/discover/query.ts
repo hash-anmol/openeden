@@ -43,6 +43,12 @@ const POST_COLUMNS = `
   p.platform,
   p.kind,
   p.text,
+  p.title,
+  p.thumbnail_url,
+  p.raw->>'subtitle' AS subtitle,
+  p.raw->>'excerpt' AS excerpt,
+  p.raw->>'author' AS author,
+  (p.raw->>'readingTimeMinutes')::int AS reading_time_minutes,
   p.posted_at,
   p.media,
   p.views,
@@ -133,6 +139,12 @@ interface PostRow {
   platform: string;
   kind: string;
   text: string;
+  title: string | null;
+  thumbnail_url: string | null;
+  subtitle: string | null;
+  excerpt: string | null;
+  author: string | null;
+  reading_time_minutes: number | null;
   posted_at: Date | string;
   media: unknown;
   views: number | null;
@@ -165,6 +177,7 @@ interface DetailRow extends PostRow {
   window_days: number | null;
   method_version: string | null;
   baseline_metric: string | null;
+  reader_text: string | null;
 }
 
 function toNumber(value: unknown): number | null {
@@ -188,6 +201,12 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
     platform: row.platform,
     kind: row.kind,
     text: row.text ?? "",
+    title: row.title ?? null,
+    thumbnailUrl: row.thumbnail_url ?? null,
+    subtitle: row.subtitle ?? null,
+    excerpt: row.excerpt ?? null,
+    author: row.author ?? null,
+    readingTimeMinutes: toInt(row.reading_time_minutes),
     postedAt,
     media: mediaSummary(row.media),
     views: toInt(row.views),
@@ -235,6 +254,7 @@ function mapDetailRow(row: DetailRow, savedSet: Set<string>): DiscoverPostDetail
     ...post,
     origin: row.origin ?? "local",
     baseline,
+    readerText: row.reader_text ?? null,
   };
 }
 
@@ -250,7 +270,7 @@ function buildFilterConditions(
   for (const token of params.q.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
     const tokenParam = bag.add(token);
     conditions.push(
-      `strpos(lower(concat_ws(' ', p.text, COALESCE(c.name, p.creator_name, ''), COALESCE(c.handle, a.handle, ''), COALESCE(c.type, ''), COALESCE(c.bio, ''))), ${tokenParam}) > 0`,
+      `strpos(lower(concat_ws(' ', COALESCE(p.title, ''), p.text, COALESCE(c.name, p.creator_name, ''), COALESCE(c.handle, a.handle, ''), COALESCE(c.type, ''), COALESCE(c.bio, ''))), ${tokenParam}) > 0`,
     );
   }
 
@@ -403,6 +423,7 @@ async function fetchPlatformFacets(params: DiscoverParams): Promise<Record<Disco
     linkedin: 0,
     instagram: 0,
     youtube: 0,
+    substack: 0,
   };
   for (const row of result.rows) {
     if ((ALL_PLATFORMS as readonly string[]).includes(row.platform)) {
@@ -441,7 +462,8 @@ async function fetchPostDetail(postId: string): Promise<DetailRow | null> {
       b.non_null_samples,
       b.window_days,
       b.method_version,
-      b.metric AS baseline_metric
+      b.metric AS baseline_metric,
+      p.raw->>'readerText' AS reader_text
      ${DETAIL_FROM}
      WHERE p.id = $1
      LIMIT 1`,

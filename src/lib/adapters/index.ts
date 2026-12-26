@@ -4,12 +4,14 @@ import { xAdapter } from "./x";
 import { linkedinAdapter } from "./linkedin";
 import { instagramAdapter } from "./instagram";
 import { youtubeAdapter } from "./youtube";
+import { substackAdapter } from "./substack";
 
 export const ADAPTERS: Record<Platform, PlatformAdapter> = {
   x: xAdapter,
   linkedin: linkedinAdapter,
   instagram: instagramAdapter,
   youtube: youtubeAdapter,
+  substack: substackAdapter,
 };
 
 export function getAdapter(platform: string): PlatformAdapter {

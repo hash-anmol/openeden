@@ -17,7 +17,7 @@ const CreateRunBody = z
   .object({
     targetConfigIds: z.array(z.string().trim().min(1)).max(500).optional(),
     dueOnly: z.boolean().optional(),
-    platforms: z.array(z.enum(["x", "linkedin", "instagram", "youtube"])).optional(),
+    platforms: z.array(z.enum(["x", "linkedin", "instagram", "youtube", "substack"])).optional(),
     scrapeKind: z.enum(["backfill", "ongoing"]).optional(),
   })
   .strict();

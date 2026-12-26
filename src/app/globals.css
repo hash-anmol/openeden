@@ -1526,3 +1526,70 @@ table.tbl th:focus-visible { outline: 2px solid rgba(139, 182, 238, .55); outlin
 }
 @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 #set-account, #demo-mode-setting { scroll-margin-top: 100px; }
+
+/* ---------- LUK-70 Substack newsletter cards + reader ---------- */
+.newsletter-card { display: flex; flex-direction: column; }
+.post-media.newsletter-cover { margin-top: 0; margin-bottom: 12px; border-radius: 11px; }
+.post-media.newsletter-cover img { max-height: 240px; object-fit: cover; }
+.newsletter-cover-fallback {
+  margin-bottom: 12px; min-height: 112px; border-radius: 11px; padding: 14px;
+  background: linear-gradient(135deg, rgba(241, 149, 99, .16), rgba(239, 143, 176, .08)), rgba(255, 255, 255, .025);
+  border: 1px solid rgba(241, 149, 99, .2); color: #f2b38f;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  font-size: 12px; font-weight: 600; letter-spacing: .01em;
+}
+.newsletter-cover-fallback span { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.newsletter-body { display: flex; flex-direction: column; gap: 7px; }
+.newsletter-title {
+  margin: 0; font-size: 17px; line-height: 1.28; font-weight: 680; letter-spacing: -.015em;
+  color: #f4f5f6; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.newsletter-sub {
+  font-size: 14px; line-height: 1.48; color: #cfd3da;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.post-text.newsletter-excerpt {
+  font-size: 13.5px; line-height: 1.5; color: #aeb3bc; -webkit-line-clamp: 4;
+}
+.newsletter-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px;
+  border: 1px solid rgba(241, 149, 99, .24); background: rgba(241, 149, 99, .1);
+  color: #f4b28c; font-size: 10.5px; font-weight: 600; letter-spacing: .015em; white-space: nowrap;
+  line-height: 1.2;
+}
+.newsletter-foot { gap: 10px; margin-top: 12px; font-size: 12px; color: rgba(255, 255, 255, .48); }
+.newsletter-foot .newsletter-badge { font-size: 10px; }
+.article-reader { min-width: 0; }
+.article-cover { border-radius: 14px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .08); margin-bottom: 16px; background: #0f1114; }
+.article-cover .post-media { margin-top: 0; border: none; border-radius: 0; }
+.article-cover img { width: 100%; max-height: 340px; object-fit: cover; }
+.article-kicker { margin-bottom: 10px; }
+.article-title { margin: 0 0 8px; font-size: 29px; line-height: 1.16; letter-spacing: -.025em; font-weight: 720; color: #f5f6f7; }
+.article-subtitle { font-size: 16px; line-height: 1.5; color: #c9cdd5; margin-bottom: 14px; }
+.article-byline {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px;
+  color: #8f949e; padding-bottom: 14px; border-bottom: 1px solid rgba(255, 255, 255, .08); margin-bottom: 16px;
+}
+.article-publication { display: inline-flex; align-items: center; gap: 8px; color: #eef0f2; font-weight: 600; }
+.article-publication:hover { text-decoration: none; color: #fff; }
+.article-body { min-width: 0; }
+.article-body .post-text,
+.article-paragraph {
+  display: block; white-space: pre-wrap; overflow: visible; -webkit-line-clamp: unset;
+  font-size: 15.5px; line-height: 1.68; color: #d9dce2; margin: 0 0 14px;
+}
+.article-meta-card { background: #101216; border: 1px solid #23262c; border-radius: 12px; padding: 12px 14px; }
+.article-meta-row {
+  display: flex; justify-content: space-between; gap: 12px; padding: 6px 0;
+  font-size: 12.5px; color: #858a94; border-bottom: 1px solid rgba(255, 255, 255, .05);
+}
+.article-meta-row:last-child { border-bottom: none; padding-bottom: 0; }
+.article-meta-row b { color: #d9dce2; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.outlier-box.article-neutral-box {
+  background: linear-gradient(135deg, rgba(139, 182, 238, .12), rgba(180, 156, 242, .07));
+  border-color: rgba(139, 182, 238, .22);
+}
+.article-neutral-box .ob-num { color: #b9d4f5; }
+.article-neutral-box .ob-label { color: #9fb9d8; }
+.article-neutral-box .ob-note { color: #b6c4d4; }
+.settings-actor-opt.settings-free-rss { cursor: default; pointer-events: none; }

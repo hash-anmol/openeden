@@ -60,6 +60,7 @@ export const PLATFORM_LABELS: Record<DiscoverPlatform, string> = {
   linkedin: "LinkedIn",
   instagram: "Instagram",
   youtube: "YouTube",
+  substack: "Substack",
 };
 
 export const CATEGORY_OPTIONS: { key: DiscoverCategory; label: string }[] = [
@@ -308,6 +309,7 @@ export interface DiscoverFilterablePost {
   platform: string;
   kind: string;
   text: string;
+  title?: string | null;
   creatorName: string;
   creatorHandle: string;
   creatorType: string;
@@ -333,7 +335,7 @@ export interface DiscoverFilterablePost {
 export function matchesSearchTokens(
   post: Pick<
     DiscoverFilterablePost,
-    "text" | "creatorName" | "creatorHandle" | "creatorType" | "creatorBio"
+    "text" | "title" | "creatorName" | "creatorHandle" | "creatorType" | "creatorBio"
   >,
   query: string,
 ): boolean {
@@ -341,6 +343,7 @@ export function matchesSearchTokens(
   if (!trimmed) return true;
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   const haystack = [
+    post.title ?? "",
     post.text,
     post.creatorName,
     post.creatorHandle,

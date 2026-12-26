@@ -1,4 +1,5 @@
 import type { NormalizedMedia, NormalizedMediaItem, NormalizedMetrics } from "./types";
+import { parseSubstackInput } from "@/lib/substack/url";
 
 export type UnknownRecord = Record<string, unknown>;
 
@@ -227,6 +228,10 @@ export function handleFromTarget(target: string, platform: string): string {
         return cleanHandle(first);
       }
       return "";
+    }
+    if (platform === "substack") {
+      const parsed = parseSubstackInput(raw);
+      return parsed.ok ? cleanHandle(parsed.target.handle) : "";
     }
     return cleanHandle(segments[segments.length - 1] ?? "");
   } catch {
@@ -565,5 +570,8 @@ export function profileUrlFor(platform: string, handle: string): string {
   if (platform === "linkedin") return `https://www.linkedin.com/in/${h}`;
   if (platform === "instagram") return `https://www.instagram.com/${h}/`;
   if (platform === "youtube") return `https://www.youtube.com/@${h}`;
+  if (platform === "substack") {
+    return h.includes(".") ? `https://${h}` : `https://${h}.substack.com`;
+  }
   return h;
 }

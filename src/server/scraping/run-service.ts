@@ -323,12 +323,15 @@ async function createOrMergeRun(
       caps: settings.scrapeCaps,
     });
 
-    const selectedAccountResult = await selectApifyAccountForRun({
-      workspaceId: input.workspaceId,
-      requiredUsd: plan.reserveUsd,
-      now,
-      client,
-    });
+    const hasPaidPlatform = plan.platforms.some((entry) => entry.platform !== "substack");
+    const selectedAccountResult = hasPaidPlatform
+      ? await selectApifyAccountForRun({
+          workspaceId: input.workspaceId,
+          requiredUsd: plan.reserveUsd,
+          now,
+          client,
+        })
+      : { account: null };
     const selectedAccount = selectedAccountResult.account;
     const executableConnectionId = selectedAccount?.id ?? connection.id;
     const executableAccountLabel = selectedAccount?.label ?? connection.label;

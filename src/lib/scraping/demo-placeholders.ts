@@ -5,6 +5,7 @@ const PLATFORM_COLORS: Record<string, { bg: string; fg: string; accent: string }
   linkedin: { bg: "#0f2238", fg: "#e6f2ff", accent: "#60a5fa" },
   instagram: { bg: "#2a1338", fg: "#fbe8ff", accent: "#f472b6" },
   youtube: { bg: "#2a1111", fg: "#fff1f1", accent: "#f87171" },
+  substack: { bg: "#2a1e12", fg: "#fff4e8", accent: "#f19563" },
 };
 
 function escapeXml(value: string): string {

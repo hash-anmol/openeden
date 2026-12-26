@@ -106,6 +106,20 @@ export function PostDetailModal({
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
   const platformLabel = platformDisplayName(detail.platform);
+  const isNewsletter = detail.platform === "substack";
+  const articleTitle = detail.title?.trim() || "";
+  const articleSubtitle = detail.subtitle?.trim() || "";
+  const articleBody =
+    detail.readerText?.trim() ||
+    detail.excerpt?.trim() ||
+    detail.text?.trim() ||
+    "";
+  const articleFallbackBody = detail.text?.trim() || "";
+  const articleParagraphs = articleBody
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const readingTimeMinutes = detail.readingTimeMinutes ?? 1;
   const metricItems: { label: string; value: number | null }[] = [
     { label: "Views", value: detail.views },
     { label: "Likes", value: detail.likes },
@@ -141,9 +155,10 @@ export function PostDetailModal({
       >
         <div className="modal-head">
           <div>
-            <h2 className="modal-title">Post detail</h2>
+            <h2 className="modal-title">{isNewsletter ? "Article preview" : "Post detail"}</h2>
             <div className="modal-sub">
-              {platformLabel} · collected in the {meta.snapshotLabel} snapshot
+              {platformLabel}
+              {isNewsletter ? " · Newsletter RSS" : ""} · collected in the {meta.snapshotLabel} snapshot
             </div>
           </div>
           <button
@@ -160,51 +175,102 @@ export function PostDetailModal({
         <div className="modal-body">
           <div className="pd-grid">
             <div className="pd-left">
-              <div className="pd-post-head">
-                <Link
-                  href={creatorHref}
-                  aria-label={`Open ${creator.name} profile`}
-                  tabIndex={-1}
-                >
-                  {creator.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className="avatar lg" src={creator.avatarUrl} alt="" />
-                  ) : (
-                    <span className="avatar lg avatar-fallback">{initial}</span>
-                  )}
-                </Link>
-                <div>
-                  <Link
-                    href={creatorHref}
-                    className="post-name"
-                    style={{ fontSize: 17 }}
-                  >
-                    {creator.name}
-                    {creator.verified ? <VerifiedBadge /> : null}
-                  </Link>
-                  <div className="post-sub" style={{ fontSize: 13.5 }}>
-                    @{creator.handle} · {formatDateShort(detail.postedAt)} ·{" "}
-                    {relativeTime(detail.postedAt, meta.asOfISO)} ago
+              {isNewsletter ? (
+                <article className="article-reader" id="pd-article-reader">
+                  {detail.media ? (
+                    <div className="article-cover">
+                      <MediaBlock media={detail.media} />
+                    </div>
+                  ) : null}
+                  <div className="article-kicker">
+                    <span className="newsletter-badge">
+                      <BrandIcon name="substack" size={12} /> Newsletter · RSS
+                    </span>
                   </div>
-                </div>
-                <span
-                  className="platform-mark"
-                  style={{ marginLeft: "auto" }}
-                  title={platformLabel}
-                  aria-label={platformLabel}
-                  role="img"
-                >
-                  <BrandIcon name={platformBrand(detail.platform)} size={18} />
-                </span>
-              </div>
+                  <h1 className="article-title">
+                    {articleTitle || articleFallbackBody.slice(0, 140) || "Untitled newsletter"}
+                  </h1>
+                  {articleSubtitle ? (
+                    <div className="article-subtitle">{articleSubtitle}</div>
+                  ) : null}
+                  <div className="article-byline">
+                    <Link href={creatorHref} className="article-publication">
+                      {creator.avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img className="avatar sm" src={creator.avatarUrl} alt="" />
+                      ) : (
+                        <span className="avatar sm avatar-fallback">{initial}</span>
+                      )}
+                      <span>{creator.name}</span>
+                    </Link>
+                    <span>@{creator.handle}</span>
+                    {detail.author ? <span>{detail.author}</span> : null}
+                    <span>{formatDateShort(detail.postedAt)}</span>
+                    <span>{readingTimeMinutes} min read</span>
+                  </div>
+                  <div className="article-body">
+                    {articleParagraphs.length > 0 ? (
+                      articleParagraphs.map((paragraph, index) => (
+                        <PostText
+                          key={`${index}-${paragraph.slice(0, 16)}`}
+                          text={paragraph}
+                          className="article-paragraph"
+                        />
+                      ))
+                    ) : (
+                      <PostText text={articleFallbackBody} className="article-paragraph" />
+                    )}
+                  </div>
+                </article>
+              ) : (
+                <>
+                  <div className="pd-post-head">
+                    <Link
+                      href={creatorHref}
+                      aria-label={`Open ${creator.name} profile`}
+                      tabIndex={-1}
+                    >
+                      {creator.avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img className="avatar lg" src={creator.avatarUrl} alt="" />
+                      ) : (
+                        <span className="avatar lg avatar-fallback">{initial}</span>
+                      )}
+                    </Link>
+                    <div>
+                      <Link
+                        href={creatorHref}
+                        className="post-name"
+                        style={{ fontSize: 17 }}
+                      >
+                        {creator.name}
+                        {creator.verified ? <VerifiedBadge /> : null}
+                      </Link>
+                      <div className="post-sub" style={{ fontSize: 13.5 }}>
+                        @{creator.handle} · {formatDateShort(detail.postedAt)} ·{" "}
+                        {relativeTime(detail.postedAt, meta.asOfISO)} ago
+                      </div>
+                    </div>
+                    <span
+                      className="platform-mark"
+                      style={{ marginLeft: "auto" }}
+                      title={platformLabel}
+                      aria-label={platformLabel}
+                      role="img"
+                    >
+                      <BrandIcon name={platformBrand(detail.platform)} size={18} />
+                    </span>
+                  </div>
 
-              <PostText text={detail.text} id="pd-text" />
+                  <PostText text={detail.text} id="pd-text" />
 
-              {detail.media ? (
-                <div style={{ marginTop: 14 }}>
-                  <MediaBlock media={detail.media} />
-                </div>
-              ) : null}
+                  {detail.media ? (
+                    <div style={{ marginTop: 14 }}>
+                      <MediaBlock media={detail.media} />
+                    </div>
+                  ) : null}
+                </>
+              )}
 
               <div className="pd-source">
                 <span>Source link</span>
@@ -224,6 +290,17 @@ export function PostDetailModal({
               </div>
 
               <div className="pd-actions">
+                {isNewsletter && detail.url ? (
+                  <a
+                    className="btn primary"
+                    id="pd-read-on-substack"
+                    href={detail.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <DIcon name="external" size={16} /> Read on Substack
+                  </a>
+                ) : null}
                 <button
                   type="button"
                   className={`btn ${saved ? "green" : ""}`.trim()}
@@ -274,37 +351,81 @@ export function PostDetailModal({
             </div>
 
             <div className="pd-right">
-              <div className="pd-metrics">
-                {metricItems.map((item) => (
-                  <MetricCard key={item.label} label={item.label} value={item.value} />
-                ))}
-              </div>
+              {isNewsletter ? (
+                <>
+                  <div className="article-meta-card">
+                    <div className="pd-side-title" style={{ marginTop: 0 }}>
+                      Article details
+                    </div>
+                    <div className="article-meta-row">
+                      <span>Publication</span>
+                      <b>{creator.name}</b>
+                    </div>
+                    <div className="article-meta-row">
+                      <span>Author</span>
+                      <b>{detail.author || creator.name}</b>
+                    </div>
+                    <div className="article-meta-row">
+                      <span>Published</span>
+                      <b>{formatDateShort(detail.postedAt)}</b>
+                    </div>
+                    <div className="article-meta-row">
+                      <span>Reading time</span>
+                      <b>{readingTimeMinutes} min</b>
+                    </div>
+                    <div className="article-meta-row">
+                      <span>Format</span>
+                      <b>Newsletter · RSS</b>
+                    </div>
+                  </div>
+                  <div className="outlier-box article-neutral-box" id="pd-outlier-box">
+                    <div className="ob-num">RSS</div>
+                    <div className="ob-label">engagement not tracked</div>
+                    <div className="ob-note">
+                      Public Substack RSS doesn&apos;t include views, likes or comments. Articles
+                      stay neutral in outlier scoring so they never skew creator baselines.
+                    </div>
+                  </div>
+                  <div className="pd-side-title">Flags</div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <span className="pill gray">Newsletter · RSS</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="pd-metrics">
+                    {metricItems.map((item) => (
+                      <MetricCard key={item.label} label={item.label} value={item.value} />
+                    ))}
+                  </div>
 
-              <div className="outlier-box" id="pd-outlier-box">
-                <div className="ob-num">{math.headline}</div>
-                <div className="ob-label">
-                  {math.headline === "—"
-                    ? "no eligible baseline"
-                    : "outlier multiple vs creator median"}
-                </div>
-                <div className="ob-note">{math.formula}</div>
-                {math.detail ? <div className="ob-note">{math.detail}</div> : null}
-              </div>
+                  <div className="outlier-box" id="pd-outlier-box">
+                    <div className="ob-num">{math.headline}</div>
+                    <div className="ob-label">
+                      {math.headline === "—"
+                        ? "no eligible baseline"
+                        : "outlier multiple vs creator median"}
+                    </div>
+                    <div className="ob-note">{math.formula}</div>
+                    {math.detail ? <div className="ob-note">{math.detail}</div> : null}
+                  </div>
 
-              <div className="pd-side-title">Flags</div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {flags.breakout ? <span className="pill green">Breakout</span> : null}
-                {flags.hiddenGem ? <span className="pill blue">Hidden gem</span> : null}
-                {flags.viralNow ? <span className="pill amber">Viral now</span> : null}
-                {flags.allTimeGreat ? (
-                  <span className="pill purple">All-time great</span>
-                ) : null}
-                {isReply ? <span className="pill gray">Reply</span> : null}
-                {isQuote ? <span className="pill gray">Quote</span> : null}
-                {!hasFlags && !isReply && !isQuote ? (
-                  <span className="pill gray">No outlier flags</span>
-                ) : null}
-              </div>
+                  <div className="pd-side-title">Flags</div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {flags.breakout ? <span className="pill green">Breakout</span> : null}
+                    {flags.hiddenGem ? <span className="pill blue">Hidden gem</span> : null}
+                    {flags.viralNow ? <span className="pill amber">Viral now</span> : null}
+                    {flags.allTimeGreat ? (
+                      <span className="pill purple">All-time great</span>
+                    ) : null}
+                    {isReply ? <span className="pill gray">Reply</span> : null}
+                    {isQuote ? <span className="pill gray">Quote</span> : null}
+                    {!hasFlags && !isReply && !isQuote ? (
+                      <span className="pill gray">No outlier flags</span>
+                    ) : null}
+                  </div>
+                </>
+              )}
 
               <div className="pd-side-title">Creator</div>
               <Link

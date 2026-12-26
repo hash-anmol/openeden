@@ -415,6 +415,7 @@ describe("onboarding draft and connection persistence", () => {
         linkedin: true,
         instagram: false,
         youtube: false,
+        substack: true,
       });
       expect(bootstrap.draft.selected).toEqual([fx.handle]);
       expect(bootstrap.draft.addedHandles).toEqual([fx.addedHandle]);
@@ -839,6 +840,7 @@ describe("finish onboarding", () => {
         linkedin: true,
         instagram: false,
         youtube: false,
+        substack: true,
       });
       expect(replayBootstrap.draft.tokenTested).toBe(true);
       expect(replayBootstrap.draft.last4).toBe("1234");

@@ -50,6 +50,13 @@
       "when": 1798400000003,
       "tag": "0007_luk49_apify_rotation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798400000004,
+      "tag": "0009_luk70_substack_rss",
+      "breakpoints": true
     }
   ]
 }

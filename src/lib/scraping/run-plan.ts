@@ -1,5 +1,10 @@
 import type { Platform } from "@/lib/adapters/registry";
-import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS } from "@/lib/adapters/registry";
+import {
+  isFreePlatform,
+  isSupportedPlatformActor,
+  PLATFORM_ORDER,
+  PLATFORMS,
+} from "@/lib/adapters/registry";
 import type { ScrapeKind } from "./types";
 
 export type { ScrapeKind };
@@ -20,6 +25,7 @@ export const DEFAULT_BACKFILL_CAPS: Record<Platform, number> = {
   x: 100,
   instagram: 50,
   linkedin: 30,
+  substack: 20,
 };
 
 export const DEFAULT_ONGOING_CAPS: Record<Platform, number> = {
@@ -27,6 +33,7 @@ export const DEFAULT_ONGOING_CAPS: Record<Platform, number> = {
   x: 50,
   instagram: 24,
   linkedin: 20,
+  substack: 20,
 };
 
 export interface PlanConfigInput {
@@ -214,6 +221,7 @@ export function estimatePlatformReserveUsd(
   actor?: string,
   options?: { startFeeUsd?: number; scrapeKind?: ScrapeKind; caps?: ScrapeCaps | null },
 ): number {
+  if (isFreePlatform(platform)) return 0;
   const meta = PLATFORMS[platform];
   const fallbackCap = resolvePlatformCap(platform, options?.scrapeKind ?? "backfill", options?.caps);
   let totalItems = 0;

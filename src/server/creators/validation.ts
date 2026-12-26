@@ -7,7 +7,7 @@ const platformSchema = z.preprocess(
     if (key === "twitter" || key === "x (twitter)" || key === "x/twitter") return "x";
     return key;
   },
-  z.enum(["x", "linkedin", "instagram", "youtube"]).optional(),
+  z.enum(["x", "linkedin", "instagram", "youtube", "substack"]).optional(),
 );
 
 export const createCreatorSchema = z.object({

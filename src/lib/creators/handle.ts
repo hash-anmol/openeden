@@ -1,6 +1,11 @@
 import { PLATFORMS, type Platform } from "@/lib/adapters/registry";
+import {
+  isSubstackHostname,
+  parseSubstackInput,
+  substackProfileUrlForHandle,
+} from "@/lib/substack/url";
 
-export const CREATOR_PLATFORMS: Platform[] = ["x", "linkedin", "instagram", "youtube"];
+export const CREATOR_PLATFORMS: Platform[] = ["x", "linkedin", "instagram", "youtube", "substack"];
 
 const PLATFORM_HOSTS: Record<string, Platform> = {
   "x.com": "x",
@@ -10,11 +15,12 @@ const PLATFORM_HOSTS: Record<string, Platform> = {
   "youtube.com": "youtube",
   "youtu.be": "youtube",
   "studio.youtube.com": "youtube",
+  "substack.com": "substack",
 };
 
 const URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
 const PROFILE_URL_PATTERN =
-  /^(?:www\.)?(?:(?:mobile\.)?(?:x|twitter)\.com|linkedin\.com|instagram\.com|(?:m\.|studio\.)?youtube\.com|youtu\.be)(?::\d+)?(?:\/|$)/i;
+  /^(?:www\.)?(?:(?:mobile\.)?(?:x|twitter)\.com|linkedin\.com|instagram\.com|(?:m\.|studio\.)?youtube\.com|youtu\.be|substack\.com|[a-z0-9-]+\.substack\.com)(?::\d+)?(?:\/|$)/i;
 
 const X_RESERVED = new Set([
   "home",
@@ -125,6 +131,8 @@ export function creatorProfileUrl(
       return `https://www.instagram.com/${h}`;
     case "youtube":
       return `https://www.youtube.com/@${h}`;
+    case "substack":
+      return substackProfileUrlForHandle(h);
   }
 }
 
@@ -149,6 +157,10 @@ const HANDLE_PATTERNS: Record<Platform, { pattern: RegExp; error: string }> = {
     pattern: /^[A-Za-z0-9._-]{1,100}$/,
     error: "YouTube handles can use letters, numbers, dots, hyphens and underscores.",
   },
+  substack: {
+    pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+    error: "Substack handles can use letters, numbers, dots, hyphens and underscores.",
+  },
 };
 
 function normalizeHostname(hostname: string): string {
@@ -157,6 +169,7 @@ function normalizeHostname(hostname: string): string {
 
 function platformForHostname(hostname: string): Platform | null {
   const host = normalizeHostname(hostname);
+  if (isSubstackHostname(host)) return "substack";
   const direct = PLATFORM_HOSTS[host];
   if (direct) return direct;
   const withoutMobilePrefix = host.replace(/^(mobile\.|m\.)/, "");
@@ -216,7 +229,7 @@ export function normalizeCreatorHandle(
 ): CreatorHandleResult {
   const platform = normalizePlatform(platformInput ?? "x");
   if (!platform) {
-    return { ok: false, error: "Choose a supported platform: X, LinkedIn, Instagram or YouTube." };
+    return { ok: false, error: "Choose a supported platform: X, LinkedIn, Instagram, YouTube or Substack." };
   }
   if (typeof rawInput !== "string") {
     return { ok: false, error: "Enter a handle or profile URL." };
@@ -228,6 +241,7 @@ export function normalizeCreatorHandle(
 
   let candidate = "";
   let linkedinSubtype: LinkedInProfileSubtype = "in";
+  let profileUrlOverride: string | null = null;
 
   if (looksLikeProfileUrl(raw)) {
     const candidateUrl = URL_SCHEME_PATTERN.test(raw) ? raw : `https://${raw}`;
@@ -242,13 +256,14 @@ export function normalizeCreatorHandle(
     }
     const host = normalizeHostname(url.hostname);
     const hostPlatform = platformForHostname(url.hostname);
-    if (!hostPlatform) {
+    const customSubstackUrl = platform === "substack" && !hostPlatform;
+    if (!hostPlatform && !customSubstackUrl) {
       return {
         ok: false,
         error: `Enter a ${PLATFORMS[platform].name} handle or profile URL.`,
       };
     }
-    if (hostPlatform !== platform) {
+    if (hostPlatform && hostPlatform !== platform) {
       return {
         ok: false,
         error: `That's a ${PLATFORMS[hostPlatform].name} link. Switch the platform to ${PLATFORMS[hostPlatform].name}, or paste a ${PLATFORMS[platform].name} profile URL.`,
@@ -318,6 +333,13 @@ export function normalizeCreatorHandle(
       if (!candidate) {
         return { ok: false, error: "That YouTube link doesn't point to a channel handle." };
       }
+    } else if (platform === "substack") {
+      const parsedSubstack = parseSubstackInput(raw);
+      if (!parsedSubstack.ok) {
+        return { ok: false, error: parsedSubstack.error };
+      }
+      candidate = parsedSubstack.target.handle;
+      profileUrlOverride = parsedSubstack.target.profileUrl;
     }
   } else {
     if (/[\s/?#]/.test(raw)) {
@@ -358,7 +380,7 @@ export function normalizeCreatorHandle(
     platform,
     handle,
     handleKey: handle,
-    profileUrl: creatorProfileUrl(platform, handle, linkedinSubtype),
+    profileUrl: profileUrlOverride ?? creatorProfileUrl(platform, handle, linkedinSubtype),
   };
 }
 

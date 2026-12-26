@@ -1,4 +1,4 @@
-export type Platform = "x" | "linkedin" | "instagram" | "youtube";
+export type Platform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
 export interface PlatformActorOption {
   slug: string;
@@ -24,7 +24,11 @@ export interface PlatformInfo {
   actorOptions: PlatformActorOption[];
 }
 
-export const PLATFORM_ORDER: Platform[] = ["x", "linkedin", "instagram", "youtube"];
+export const PLATFORM_ORDER: Platform[] = ["x", "linkedin", "instagram", "youtube", "substack"];
+
+export function isFreePlatform(platform: string): boolean {
+  return platform.trim().toLowerCase() === "substack";
+}
 
 // Active no-cookie actors used by the adapters: altimis/scweet,
 // xquik/x-tweet-scraper, harvestapi/linkedin-profile-posts,
@@ -134,6 +138,16 @@ export const PLATFORM_ACTOR_OPTIONS: Record<Platform, PlatformActorOption[]> = {
       note: "Flat per-video price (~$0.50/1,000 videos); likes via metadata; switch if the primary is rate-limited or you prefer this actor.",
     },
   ],
+  substack: [
+    {
+      slug: "rss",
+      label: "Free RSS",
+      role: "primary",
+      price: "$0",
+      unit: "Apify cost",
+      note: "Free public Substack RSS feed · $0 Apify cost · no API key required",
+    },
+  ],
 };
 
 export const PLATFORMS: Record<Platform, PlatformInfo> = {
@@ -188,6 +202,19 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
     note: "Pay per result · channel uploads, Shorts, views; likes on fallback actor",
     handleHint: "@handle or youtube.com/@handle",
     actorOptions: PLATFORM_ACTOR_OPTIONS.youtube,
+  },
+  substack: {
+    key: "substack",
+    name: "Substack",
+    short: "Substack",
+    icon: "substack",
+    actor: "rss",
+    fallback: "rss",
+    price: "$0",
+    unit: "Apify cost",
+    note: "Free public RSS feed · no API key required · $0 Apify cost · long-form newsletters",
+    handleHint: "publication.substack.com, substack.com/@handle or custom newsletter URL",
+    actorOptions: PLATFORM_ACTOR_OPTIONS.substack,
   },
 };
 

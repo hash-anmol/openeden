@@ -97,13 +97,26 @@ export function PostTable({
               const initial = (creator.name || creator.handle || "?")
                 .slice(0, 1)
                 .toUpperCase();
-              const rowKind = flags.breakout
-                ? "Breakout"
-                : post.kind === "reply"
-                  ? "Reply"
-                  : post.kind === "quote"
-                    ? "Quote"
-                    : "Post";
+              const isNewsletter = post.platform === "substack";
+              const rowKind = isNewsletter
+                ? "Newsletter"
+                : flags.breakout
+                  ? "Breakout"
+                  : post.kind === "reply"
+                    ? "Reply"
+                    : post.kind === "quote"
+                      ? "Quote"
+                      : "Post";
+              const cellText = isNewsletter
+                ? post.title?.trim() || post.text.replace(/\s+/g, " ").trim() || "—"
+                : post.text.replace(/\s+/g, " ").slice(0, 170) || "—";
+              const metaSuffix = isNewsletter
+                ? ` · RSS${post.readingTimeMinutes ? ` · ${post.readingTimeMinutes} min read` : ""}`
+                : post.media
+                  ? post.media.type === "video"
+                    ? " · Video"
+                    : " · Media"
+                  : "";
               return (
                 <tr
                   key={post.id}
@@ -119,16 +132,10 @@ export function PostTable({
                 >
                   <td>
                     <div className="tbl-post">
-                      <span className="tbl-text">
-                        {post.text.replace(/\s+/g, " ").slice(0, 170) || "—"}
-                      </span>
+                      <span className="tbl-text">{cellText}</span>
                       <span className="tbl-meta">
                         {rowKind}
-                        {post.media
-                          ? post.media.type === "video"
-                            ? " · Video"
-                            : " · Media"
-                          : ""}
+                        {metaSuffix}
                       </span>
                     </div>
                   </td>

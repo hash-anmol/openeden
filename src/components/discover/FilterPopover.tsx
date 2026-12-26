@@ -128,7 +128,7 @@ export function FilterPopover({
               >
                 <span className={`fp-platform-dot ${active ? "" : "off"}`} />
                 {PLATFORM_LABELS[platform]}
-                <span className="fp-opt-note">via Apify</span>
+                <span className="fp-opt-note">{platform === "substack" ? "via free RSS" : "via Apify"}</span>
               </button>
             );
           })}

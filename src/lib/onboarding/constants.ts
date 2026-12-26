@@ -63,7 +63,7 @@ export const ONBOARDING_DAILY_TIMES = ["05:00", "06:00", "07:00", "09:00"] as co
 
 export const ONBOARDING_MAX_POSTS_OPTIONS = [100, 200, 500] as const;
 
-export const ONBOARDING_PLATFORM_KEYS = ["x", "linkedin", "instagram", "youtube"] as const;
+export const ONBOARDING_PLATFORM_KEYS = ["x", "linkedin", "instagram", "youtube", "substack"] as const;
 
 export const ONBOARDING_DRAFT_KEY = "_onboarding";
 

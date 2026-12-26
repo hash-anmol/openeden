@@ -223,7 +223,9 @@ export function AddCreatorModal({
                 autoFocus
               />
               <div className="help-line">
-                Paste a profile URL or type the handle. {meta.actor} · {meta.price} / {meta.unit}.
+                {platform === "substack"
+                  ? "Paste a publication URL, substack.com/@handle or custom newsletter domain. Free public RSS · $0 Apify cost · no API key required."
+                  : `Paste a profile URL or type the handle. ${meta.actor} · ${meta.price} / ${meta.unit}.`}
               </div>
               {detectedPlatform ? (
                 <div
@@ -291,6 +293,8 @@ export function AddCreatorModal({
 
             <div className="field-block" style={{ marginBottom: 4 }}>
               <label>What to collect</label>
+              {platform !== "substack" ? (
+              <>
               <div className="inline-toggle-row">
                 <span style={{ fontSize: 14, color: "#d9dce2" }}>
                   Include replies
@@ -325,6 +329,8 @@ export function AddCreatorModal({
                   <span className="knob" />
                 </button>
               </div>
+              </>
+              ) : null}
               <div className="inline-toggle-row">
                 <span style={{ fontSize: 14, color: "#d9dce2" }}>
                   Track daily
@@ -364,6 +370,7 @@ export function AddCreatorModal({
                   <span className="knob" />
                 </button>
               </div>
+              {platform !== "substack" ? (
               <div className="inline-toggle-row">
                 <span style={{ fontSize: 14, color: "#d9dce2" }}>
                   Fetch latest profile details now
@@ -382,6 +389,7 @@ export function AddCreatorModal({
                   <span className="knob" />
                 </button>
               </div>
+              ) : null}
             </div>
 
             {error ? (

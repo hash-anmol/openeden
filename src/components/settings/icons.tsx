@@ -208,6 +208,8 @@ const BRAND_PATHS: Record<string, ReactNode> = {
   ),
   instagram: (
     <path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm5 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm5.2-3.2a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" />
+  ),  substack: (
+    <path d="M4 3h16v3H4zM4 8h16v3H4zM4 13h16v7l-8-4-8 4z" />
   ),
 };
 

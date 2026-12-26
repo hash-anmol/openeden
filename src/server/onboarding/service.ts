@@ -257,6 +257,7 @@ const draftPatchSchema = z.object({
       linkedin: z.boolean().optional(),
       instagram: z.boolean().optional(),
       youtube: z.boolean().optional(),
+      substack: z.boolean().optional(),
     })
     .optional(),
   selected: z.array(z.string()).max(1000).optional(),

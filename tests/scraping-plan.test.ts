@@ -36,7 +36,7 @@ describe("run plan", () => {
     expect(plan.platforms[0].platform).toBe("x");
     expect(plan.platforms[0].actor).toBe(PLATFORMS.x.actor);
     expect(plan.reserveUsd).toBe(0.59);
-    expect(plan.excludedPlatforms).toEqual(["linkedin", "instagram", "youtube"]);
+    expect(plan.excludedPlatforms).toEqual(["linkedin", "instagram", "youtube", "substack"]);
   });
 
   it("respects actor overrides and excludes disabled platforms from runs", () => {
@@ -94,7 +94,7 @@ describe("formatDurationMs", () => {
 describe("demo dataset fixtures", () => {
   const now = new Date("2026-12-24T00:00:00Z");
 
-  it("is deterministic per run and normalizes through all four adapters", () => {
+  it("is deterministic per run and normalizes through all adapters", () => {
     for (const platform of PLATFORM_ORDER) {
       const target = {
         configId: `tc-${platform}`,

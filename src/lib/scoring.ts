@@ -1,4 +1,4 @@
-export type Platform = "x" | "linkedin" | "instagram" | "youtube";
+export type Platform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
 export interface OutlierRules {
   breakoutX: number;
@@ -100,6 +100,9 @@ export function primaryMetric(post: MetricInput): { metric: string; value: numbe
   }
   if (platform === "youtube") {
     if (post.views !== null && post.views !== undefined) return { metric: "views", value: post.views };
+    return { metric: "views", value: null };
+  }
+  if (platform === "substack") {
     return { metric: "views", value: null };
   }
   return { metric: "views", value: post.views ?? post.likes ?? null };

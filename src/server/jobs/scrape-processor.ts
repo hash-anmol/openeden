@@ -66,6 +66,10 @@ import { applyScrapeFailure, applyScrapeSuccess } from "@/server/scraping/schedu
 import { enqueue, QUEUE } from "./queue";
 import { getYouTubeRuntimeConfig } from "@/server/youtube/settings";
 import { fetchYouTubeTier1Items, type YouTubeTier1Result } from "@/server/youtube/tier1";
+import {
+  ingestSubstackTarget,
+  type SubstackTargetIngestResult,
+} from "@/server/substack/rss";
 
 export interface ScrapeRunJob {
   workspaceId: string;
@@ -83,6 +87,8 @@ export interface ProcessScrapeRunDeps {
   maxWaitMs?: number;
   useClientDataset?: boolean;
   skipReenqueue?: boolean;
+  substackFetch?: typeof fetch;
+  substackLookup?: (hostname: string) => Promise<string[]>;
 }
 
 export interface ProcessScrapeRunResult {
@@ -111,6 +117,8 @@ interface PlatformRunState {
   includeReposts?: boolean;
   tier1?: boolean;
   tier1Items?: NormalizedDatasetItem[];
+  freeRss?: boolean;
+  substackResult?: SubstackTargetIngestResult;
   error?: string;
   connectionId?: string | null;
   accountLabel?: string | null;
@@ -134,6 +142,12 @@ export interface ScrapeBatch {
 
 function normalizeTargetHandle(handle: string): string {
   return (handle ?? "").trim().replace(/^@+/, "").toLowerCase();
+}
+
+function hasPlatformRunOutput(
+  entry: Pick<PlatformRunState, "runId" | "tier1" | "freeRss">,
+): boolean {
+  return Boolean(entry.runId || entry.tier1 || entry.freeRss);
 }
 
 export function buildScrapeBatches(
@@ -583,7 +597,7 @@ export async function processScrapeRun(
       new Set(
         params.succeededConfigIds ??
           platformRuns
-            .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+            .filter((entry) => entry.status === "succeeded" && hasPlatformRunOutput(entry))
             .flatMap((entry) => entry.targets.map((target) => String(target.configId))),
       ),
     );
@@ -675,7 +689,7 @@ export async function processScrapeRun(
       }
       const succeededPlatforms = new Set(
         platformRuns
-          .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+          .filter((entry) => entry.status === "succeeded" && hasPlatformRunOutput(entry))
           .map((entry) => entry.platform),
       );
       for (const platform of succeededPlatforms) {
@@ -685,7 +699,7 @@ export async function processScrapeRun(
     } else {
       const succeededPlatforms = new Set(
         platformRuns
-          .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+          .filter((entry) => entry.status === "succeeded" && hasPlatformRunOutput(entry))
           .map((entry) => entry.platform),
       );
       for (const platform of succeededPlatforms) {
@@ -765,6 +779,7 @@ export async function processScrapeRun(
     const backfillTargets = plan.platforms.flatMap((entry) =>
       entry.targets
         .filter((target) => {
+          if (entry.platform === "substack") return false;
           if ((target.scrapeKind ?? entry.scrapeKind) !== "backfill") return false;
           const watermark = watermarks.get(target.accountId);
           if (!watermark?.since) return true;
@@ -824,7 +839,82 @@ export async function processScrapeRun(
       }
     }
     const plannedZeros = plannedPlatformMap(plan);
-    const batches = buildScrapeBatches(plan.platforms, watermarks, {
+    const freeRssEntries = plan.platforms.filter((entry) => entry.platform === "substack");
+    const freeRssStates: PlatformRunState[] = [];
+    if (freeRssEntries.length) {
+      const freeTargets = freeRssEntries.flatMap((entry) =>
+        entry.targets.map((target) => ({
+          target,
+          scrapeKind: target.scrapeKind ?? entry.scrapeKind,
+        })),
+      );
+      addLog(
+        "info",
+        `Substack free RSS · ${freeTargets.length} publication${freeTargets.length === 1 ? "" : "s"} · $0 Apify cost · no API key required`,
+      );
+      for (const item of freeTargets) {
+        const result = await ingestSubstackTarget(
+          {
+            accountId: item.target.accountId,
+            handle: item.target.handle,
+            name: item.target.name,
+            profileUrl: item.target.profileUrl,
+            maxItems: item.target.maxItems,
+          },
+          {
+            demo: workspaceDemoPre,
+            now: nowFn(),
+            fetchImpl: deps.substackFetch,
+            lookup: deps.substackLookup,
+          },
+        );
+        const state: PlatformRunState = {
+          platform: "substack",
+          actor: "rss",
+          targets: [item.target],
+          reserveUsd: 0,
+          maxItems: item.target.maxItems,
+          scrapeKind: item.scrapeKind,
+          runId: null,
+          datasetId: null,
+          status: result.ok ? "succeeded" : "failed",
+          initialStatus: null,
+          usageUsd: 0,
+          freeRss: true,
+          substackResult: result,
+          error: result.ok
+            ? undefined
+            : result.errors[0] ?? "Substack RSS fetch failed",
+        };
+        freeRssStates.push(state);
+        if (result.ok) {
+          addLog(
+            "info",
+            `Substack RSS · @${item.target.handle.replace(/^@+/, "")} · ${
+              result.notModified
+                ? "304 Not Modified"
+                : `${result.entries} feed item(s), ${result.items.length} new, ${result.skippedDuplicates} skipped`
+            } · $0 Apify cost`,
+          );
+          for (const warning of result.warnings.slice(0, 5)) {
+            addLog("warn", `Substack RSS: ${warning}`);
+          }
+          for (const error of result.errors.slice(0, 5)) {
+            addLog("warn", `Substack RSS: ${error}`);
+          }
+        } else {
+          addLog(
+            "warn",
+            `Substack RSS · @${item.target.handle.replace(/^@+/, "")} failed: ${state.error}`,
+          );
+          for (const error of result.errors.slice(0, 5)) {
+            addLog("warn", `Substack RSS: ${error}`);
+          }
+        }
+      }
+    }
+    const apifyPlanEntries = plan.platforms.filter((entry) => entry.platform !== "substack");
+    const batches = buildScrapeBatches(apifyPlanEntries, watermarks, {
       caps: settings.scrapeCaps,
     });
     const batchReserveTotal = roundUsd(
@@ -849,6 +939,15 @@ export async function processScrapeRun(
     let youtubeTier1Result: YouTubeTier1Result | null = null;
 
     if (resumed) {
+      if (batches.length === 0) {
+        markStep("Reserve budget", "done", "Free RSS · $0 Apify cost");
+        markStep("Decrypt key", "done", "Free RSS · no Apify key required");
+        client = deps.apifyClient ?? new MockApifyClient();
+        token = "";
+        demo = false;
+        platformRuns = [...freeRssStates];
+        await flush({ reservedUsd });
+      } else {
       if (!run.apifyRunId) {
         markStep("Start actor", "failed", "Interrupted before Apify run was recorded");
         addLog(
@@ -974,6 +1073,8 @@ export async function processScrapeRun(
         });
       }
       await flush({ reservedUsd });
+      platformRuns.push(...freeRssStates);
+      }
     } else {
       addLog(
         "info",
@@ -1179,92 +1280,118 @@ export async function processScrapeRun(
       };
 
       const apifyPlanPlatforms = plan.platforms.filter(
-        (entry) => !(youtubeTier1Result && entry.platform === "youtube"),
+        (entry) =>
+          entry.platform !== "substack" &&
+          !(youtubeTier1Result && entry.platform === "youtube"),
       );
 
-      // Reserve budget under a DB lock (idempotent hold) on the selected account.
-      markStep("Reserve budget", "running");
-      await flush();
-      let assignment: Awaited<ReturnType<typeof assignAccount>>;
-      try {
-        assignment = await assignAccount(
-          reserveAmountUsd,
-          apifyPlanPlatforms.length > 0 || workspaceDemo,
+      if (apifyPlanPlatforms.length === 0) {
+        markStep("Reserve budget", "done", "Free RSS · $0 Apify cost");
+        addLog(
+          "info",
+          `Free RSS · ${freeRssStates.length} Substack publication(s) · $0 Apify cost · no Apify key required`,
         );
-      } catch (err) {
-        if (!(err instanceof BudgetCapError)) throw err;
-        const msg = sanitizeError(err);
-        markStep("Reserve budget", "failed", msg);
-        addLog("error", msg);
-        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
-        return await finalize({
-          status: "failed",
-          error: msg,
-          creators: plan.creatorsCount,
-          postsScanned: 0,
-          postsNew: 0,
-          postsByPlatform: plannedZeros,
-          costUsd: 0,
-          contributedCount: 0,
-        });
-      }
-      if (!assignment.ok) {
-        markStep("Reserve budget", "failed", assignment.error);
-        addLog("error", assignment.error);
-        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
-        return await finalize({
-          status: "failed",
-          error: assignment.error,
-          creators: plan.creatorsCount,
-          postsScanned: 0,
-          postsNew: 0,
-          postsByPlatform: plannedZeros,
-          costUsd: 0,
-          contributedCount: 0,
-        });
-      }
-      activeAccount = assignment.account;
-      markStep("Reserve budget", "done");
-      addLog(
-        "info",
-        `Reserved $${reservedUsd.toFixed(2)} budget hold · ${plan.creatorsCount} creators across ${plan.platforms
-          .map((p) => p.platform)
-          .join(", ")} · Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"})`,
-      );
-      await flush({ reservedUsd, creators: plan.creatorsCount, postsByPlatform: plannedZeros });
-
-      // Decrypt key / choose client for the selected account.
-      markStep("Decrypt key", "running");
-      await flush();
-      if (apifyPlanPlatforms.length === 0 && !workspaceDemo) {
+        await flush({ creators: plan.creatorsCount, postsByPlatform: plannedZeros });
+        markStep("Decrypt key", "running");
+        await flush();
         client = deps.apifyClient ?? new MockApifyClient();
         token = "";
         demo = false;
-        markStep("Decrypt key", "done", "YouTube Tier 1 RSS + API (no Apify actor needed)");
+        markStep(
+          "Decrypt key",
+          "done",
+          youtubeTier1Result
+            ? "YouTube Tier 1 + Free RSS (no Apify actor needed)"
+            : "Free Substack RSS (no Apify actor needed)",
+        );
+        await flush();
       } else {
-        client = assignment.client;
-        token = assignment.token;
-        demo = assignment.demo;
-        markStep("Decrypt key", "done");
-        if (demo) {
-          addLog(
-            "info",
-            `Demo mode · mocked Apify client via account “${assignment.account.label}” (no network, no external spend)`,
+        // Reserve budget under a DB lock (idempotent hold) on the selected account.
+        markStep("Reserve budget", "running");
+        await flush();
+        let assignment: Awaited<ReturnType<typeof assignAccount>>;
+        try {
+          assignment = await assignAccount(
+            reserveAmountUsd,
+            apifyPlanPlatforms.length > 0 || workspaceDemo,
           );
-        } else {
-          addLog(
-            "info",
-            `Using Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"}) · priority ${assignment.account.priority} · key decrypted in memory only`,
-          );
+        } catch (err) {
+          if (!(err instanceof BudgetCapError)) throw err;
+          const msg = sanitizeError(err);
+          markStep("Reserve budget", "failed", msg);
+          addLog("error", msg);
+          await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+          return await finalize({
+            status: "failed",
+            error: msg,
+            creators: plan.creatorsCount,
+            postsScanned: 0,
+            postsNew: 0,
+            postsByPlatform: plannedZeros,
+            costUsd: 0,
+            contributedCount: 0,
+          });
         }
+        if (!assignment.ok) {
+          markStep("Reserve budget", "failed", assignment.error);
+          addLog("error", assignment.error);
+          await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+          return await finalize({
+            status: "failed",
+            error: assignment.error,
+            creators: plan.creatorsCount,
+            postsScanned: 0,
+            postsNew: 0,
+            postsByPlatform: plannedZeros,
+            costUsd: 0,
+            contributedCount: 0,
+          });
+        }
+        activeAccount = assignment.account;
+        markStep("Reserve budget", "done");
+        addLog(
+          "info",
+          `Reserved $${reservedUsd.toFixed(2)} budget hold · ${plan.creatorsCount} creators across ${plan.platforms
+            .map((p) => p.platform)
+            .join(", ")} · Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"})`,
+        );
+        await flush({ reservedUsd, creators: plan.creatorsCount, postsByPlatform: plannedZeros });
+
+        // Decrypt key / choose client for the selected account.
+        markStep("Decrypt key", "running");
+        await flush();
+        if (apifyPlanPlatforms.length === 0 && !workspaceDemo) {
+          client = deps.apifyClient ?? new MockApifyClient();
+          token = "";
+          demo = false;
+          markStep("Decrypt key", "done", "YouTube Tier 1 RSS + API (no Apify actor needed)");
+        } else {
+          client = assignment.client;
+          token = assignment.token;
+          demo = assignment.demo;
+          markStep("Decrypt key", "done");
+          if (demo) {
+            addLog(
+              "info",
+              `Demo mode · mocked Apify client via account “${assignment.account.label}” (no network, no external spend)`,
+            );
+          } else {
+            addLog(
+              "info",
+              `Using Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"}) · priority ${assignment.account.priority} · key decrypted in memory only`,
+            );
+          }
+        }
+
       }
+
       await flush();
 
       // Start one Apify actor run per scrape window batch. Never mix new
       // backfill creators (since = undefined) with incremental creators.
       markStep("Start actor", "running");
       await flush();
-      platformRuns = [];
+      platformRuns = [...freeRssStates];
       for (const batch of batches) {
         if (youtubeTier1Result && batch.platform === "youtube") {
           if (!platformRuns.some((entry) => entry.platform === "youtube" && entry.tier1)) {
@@ -1460,7 +1587,7 @@ export async function processScrapeRun(
         platformRuns.push(state);
       }
 
-      const started = platformRuns.filter((p) => p.status !== "failed" && (p.runId || p.tier1));
+      const started = platformRuns.filter((p) => p.status !== "failed" && hasPlatformRunOutput(p));
       const actor = platformRuns[0]?.actor ?? plan.platforms[0]?.actor ?? null;
       const apifyRunIds = joinIds(platformRuns.map((p) => p.runId));
       const datasetIds = joinIds(platformRuns.map((p) => p.datasetId));
@@ -1591,7 +1718,7 @@ export async function processScrapeRun(
     }
 
     const polledSucceeded = platformRuns.filter(
-      (p) => p.status !== "failed" && (p.runId || p.tier1),
+      (p) => p.status !== "failed" && hasPlatformRunOutput(p),
     );
     const polledFailed = platformRuns.filter((p) => p.status === "failed");
     if (!polledSucceeded.length) {
@@ -1677,6 +1804,17 @@ export async function processScrapeRun(
       return false;
     };
     for (const entry of polledSucceeded) {
+      if (entry.freeRss) {
+        preFilterSkippedDuplicates += entry.substackResult?.skippedDuplicates ?? 0;
+        for (const item of entry.substackResult?.items ?? []) {
+          if (shouldSkipSeenOrOld(entry.platform, item, entry)) {
+            preFilterSkippedDuplicates += 1;
+            continue;
+          }
+          normalized.push(item);
+        }
+        continue;
+      }
       if (entry.tier1) {
         for (const item of entry.tier1Items ?? []) {
           if (shouldSkipSeenOrOld(entry.platform, item, entry)) {
@@ -1876,13 +2014,16 @@ export async function processScrapeRun(
       platformRuns.reduce((sum, p) => sum + (Number.isFinite(p.usageUsd) ? p.usageUsd : 0), 0),
       6,
     );
-    const settlement = await settleBudget({
-      workspaceId,
-      runId,
-      observedUsd,
-      reservedUsd,
-      now: nowFn(),
-    });
+    const settlement =
+      reservedUsd > 0 || observedUsd > 0
+        ? await settleBudget({
+            workspaceId,
+            runId,
+            observedUsd,
+            reservedUsd,
+            now: nowFn(),
+          })
+        : { settledUsd: 0 };
     addLog(
       "ok",
       `Settled observed cost $${settlement.settledUsd.toFixed(2)} (reserved $${reservedUsd.toFixed(2)})`,
@@ -1890,10 +2031,10 @@ export async function processScrapeRun(
 
     // 6) Final status.
     const failedPlatforms = platformRuns.filter(
-      (p) => p.status === "failed" || (!p.runId && !p.tier1),
+      (p) => p.status === "failed" || !hasPlatformRunOutput(p),
     );
     const succeededPlatforms = platformRuns.filter(
-      (p) => p.status !== "failed" && (p.runId || p.tier1),
+      (p) => p.status !== "failed" && hasPlatformRunOutput(p),
     );
     let status: "succeeded" | "partial" | "failed" = "succeeded";
     let error: string | null = null;
@@ -1964,7 +2105,7 @@ export async function processScrapeRun(
       .catch(() => undefined);
     const succeededIds = new Set(
       platformRuns
-        .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+        .filter((entry) => entry.status === "succeeded" && hasPlatformRunOutput(entry))
         .flatMap((entry) => entry.targets.map((target) => String(target.configId))),
     );
     const failedIds = platformRuns

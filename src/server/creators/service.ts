@@ -17,6 +17,11 @@ import {
 } from "@/db/schema";
 import { getPlatformActor, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import { normalizeCreatorHandle, normalizePlatform, creatorProfileUrl } from "@/lib/creators/handle";
+import { parseSubstackInput, substackFeedUrlForHandle } from "@/lib/substack/url";
+import {
+  resolveSubstackFeed,
+  type ResolveSubstackFeedResult,
+} from "@/lib/substack/feed";
 import {
   createMetadataState,
   mergeMetadataState,
@@ -727,6 +732,7 @@ export interface CreateCreatorParams {
   pinActive?: boolean | null;
   requestedBy?: string | null;
   metadataFetcher?: (url: string) => Promise<YouTubeMetadataFetchResult>;
+  substackDiscovery?: (rawInput: string) => Promise<ResolveSubstackFeedResult>;
 }
 
 export interface AutoScrapeOutcome {
@@ -765,7 +771,7 @@ export async function createCreatorForWorkspace(
     throw new CreatorServiceError(
       400,
       "INVALID_PLATFORM",
-      "Choose a supported platform: X, LinkedIn, Instagram or YouTube.",
+      "Choose a supported platform: X, LinkedIn, Instagram, YouTube or Substack.",
     );
   }
   const rawInput = (params.profileUrl ?? "").trim() || (params.handle ?? "").trim();
@@ -902,6 +908,34 @@ export async function createCreatorForWorkspace(
     platform === "youtube"
       ? resolveYouTubeMetadataUrl(rawInput) ?? parsed.profileUrl
       : parsed.profileUrl;
+  let substackFeedUrl: string | null = null;
+  let substackPublicationName: string | null = null;
+  if (platform === "substack") {
+    const parsedSubstack = parseSubstackInput(rawInput);
+    if (!parsedSubstack.ok) {
+      throw new CreatorServiceError(400, "INVALID_HANDLE", parsedSubstack.error);
+    }
+    substackFeedUrl = parsedSubstack.target.feedUrl;
+    resolvedProfileUrl = parsedSubstack.target.profileUrl;
+    if (!substackFeedUrl) {
+      if (demoMode && !params.substackDiscovery) {
+        substackFeedUrl =
+          parsedSubstack.target.kind === "profile"
+            ? substackFeedUrlForHandle(parsedSubstack.target.handle)
+            : `${parsedSubstack.target.profileUrl}/feed`;
+      } else {
+        const resolved = params.substackDiscovery
+          ? await params.substackDiscovery(rawInput)
+          : await resolveSubstackFeed(rawInput);
+        if (!resolved.ok) {
+          throw new CreatorServiceError(400, "INVALID_HANDLE", resolved.error);
+        }
+        substackFeedUrl = resolved.feedUrl;
+        resolvedProfileUrl = resolved.profileUrl || resolvedProfileUrl;
+        substackPublicationName = resolved.publicationName ?? null;
+      }
+    }
+  }
   if (platform === "youtube" && youTubeMetadata) {
     const canonical = youTubeMetadata.handle
       ? normalizeCreatorHandle("youtube", youTubeMetadata.handle)
@@ -922,16 +956,22 @@ export async function createCreatorForWorkspace(
 
   const explicitName = (params.name ?? "").trim().slice(0, 120);
   const metadataName = (youTubeMetadata?.name ?? "").trim().slice(0, 120);
-  const displayName = explicitName || metadataName || resolvedHandle;
+  const displayName =
+    explicitName || metadataName || (substackPublicationName ?? "").trim() || resolvedHandle;
   const bio = (youTubeMetadata?.bio ?? "").trim();
   const avatarUrl = youTubeMetadata?.avatarUrl ?? null;
-  const platformUserId = youTubeMetadata?.channelId ?? resolvedHandle;
+  const platformUserId =
+    platform === "substack"
+      ? substackFeedUrl ?? resolvedHandle
+      : youTubeMetadata?.channelId ?? resolvedHandle;
   const followers = youTubeMetadata?.subscriberCount ?? 0;
   const verified = youTubeMetadata?.verified ?? false;
   const raw =
     platform === "youtube" && metadataState
       ? mergeMetadataState(null, metadataState)
-      : null;
+      : platform === "substack"
+        ? { feedUrl: substackFeedUrl }
+        : null;
   const autoScrapeRequested = params.autoScrape !== false;
   const autoScrapeEnabled = autoScrapeRequested && track;
   const scheduledNextRunAt = nextRunAtForCadence(
@@ -993,6 +1033,9 @@ export async function createCreatorForWorkspace(
           maxViews: null,
           medianLikes: null,
           lastScrapedAt: null,
+          feedUrl: platform === "substack" ? substackFeedUrl : null,
+          feedEtag: null,
+          feedLastModified: null,
           enabled: track,
           frequency,
           maxPosts,
@@ -1071,22 +1114,24 @@ export async function createCreatorForWorkspace(
     let cachedHit = null;
     const cacheTtlHours = settings?.cacheDedupTtlHours ?? DEFAULT_CACHE_DEDUP_TTL_HOURS;
     try {
-      const hits = await findFreshCachedBackfillTargets({
-        workspaceId: params.workspaceId,
-        targets: [
-          {
-            configId: trackingConfigId,
-            accountId: created.account.id,
-            platform,
-            handle: resolvedHandle,
-            targetHandle: resolvedHandle,
-            accountHandle: created.account.handle,
-          },
-        ],
-        ttlHours: cacheTtlHours,
-        now,
-      });
-      cachedHit = hits.get(trackingConfigId) ?? null;
+      if (platform !== "substack") {
+        const hits = await findFreshCachedBackfillTargets({
+          workspaceId: params.workspaceId,
+          targets: [
+            {
+              configId: trackingConfigId,
+              accountId: created.account.id,
+              platform,
+              handle: resolvedHandle,
+              targetHandle: resolvedHandle,
+              accountHandle: created.account.handle,
+            },
+          ],
+          ttlHours: cacheTtlHours,
+          now,
+        });
+        cachedHit = hits.get(trackingConfigId) ?? null;
+      }
     } catch {
       cachedHit = null;
     }

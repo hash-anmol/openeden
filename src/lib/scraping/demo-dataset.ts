@@ -201,6 +201,24 @@ export function buildDemoDatasetItems(params: DemoDatasetParams): Record<string,
           type: isReel ? "Video" : "Image",
           displayUrl: avatar,
         });
+      } else if (platform === "substack") {
+        items.push({
+          id: postId,
+          guid: postId,
+          handle,
+          publicationName: name,
+          title: `${TEXT_TEMPLATES[Math.floor(rng() * TEXT_TEMPLATES.length)].slice(0, 64)}`,
+          subtitle: text,
+          excerpt: text,
+          readerText: text,
+          author: name,
+          url: `https://${handle}.substack.com/p/${postId}`,
+          publishedAt: postedAt.toISOString(),
+          imageUrl: thumbnail,
+          readingTimeMinutes: 3,
+          feedUrl: `https://${handle}.substack.com/feed`,
+          profileUrl: `https://${handle}.substack.com`,
+        });
       } else {
         items.push({
           id: postId,

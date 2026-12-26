@@ -63,6 +63,8 @@ const FILL: Record<string, string> = {
     '<path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm5 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm5.2-3.2a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>',
   tiktok:
     '<path d="M16.6 2c.4 2.2 1.8 3.7 4 4v3c-1.7 0-3.1-.5-4.4-1.4v6.7a6 6 0 1 1-5.2-5.9v3.1a3 3 0 1 0 2.2 2.9V2z"/>',
+  substack:
+    '<path d="M4 3h16v3H4zM4 8h16v3H4zM4 13h16v7l-8-4-8 4z"/>',
   bookmarkFilled: '<path d="M6.5 4h11v16.5l-5.5-3.7-5.5 3.7z"/>',
   leaf: '<path d="M20.5 3.5C12 3.5 5.5 7.5 5.5 14.5c0 1.4.3 2.7.9 3.8C7.6 14.9 10.5 11 15 8.8c-3.4 2.9-5.6 6.5-6.4 11 1 .4 2.1.7 3.3.7 6.5 0 8.6-8 8.6-17z"/>',
 };
@@ -100,7 +102,7 @@ export function DIcon({
   );
 }
 
-export type BrandIconName = "x" | "linkedin" | "instagram" | "youtube" | "tiktok" | "bookmarkFilled" | "leaf";
+export type BrandIconName = "x" | "linkedin" | "instagram" | "youtube" | "substack" | "tiktok" | "bookmarkFilled" | "leaf";
 
 export function BrandIcon({
   name,
@@ -158,6 +160,8 @@ export function platformBrand(platform: string): BrandIconName {
       return "instagram";
     case "youtube":
       return "youtube";
+    case "substack":
+      return "substack";
     default:
       return "x";
   }

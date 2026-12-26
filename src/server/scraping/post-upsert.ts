@@ -384,7 +384,27 @@ export async function upsertNormalizedItems(
       const olderThanRefresh = existingPostedAt.getTime() < metricRefreshCutoffMs;
       const changed = countersChanged(existingRow, counters);
 
-      if (olderThanRefresh && !changed) {
+      if (platform === "substack" && !changed) {
+        await client.query(
+          `update posts
+              set url = coalesce(url, $2),
+                  title = coalesce($3, title),
+                  thumbnail_url = coalesce($4, thumbnail_url),
+                  media = coalesce($5::jsonb, media),
+                  last_seen_at = $1
+            where id = $6`,
+          [
+            now.toISOString(),
+            item.post.url ?? null,
+            title,
+            thumbnailUrl,
+            mediaJson,
+            postId,
+          ],
+        );
+        isDuplicateSkip = true;
+        result.skippedDuplicates += 1;
+      } else if (olderThanRefresh && !changed) {
         await client.query(
           "update posts set url = coalesce(url, $2), last_seen_at = $1 where id = $3",
           [now.toISOString(), item.post.url ?? null, postId],

@@ -14,13 +14,14 @@ export type DiscoverSort = "outlier" | "views" | "likes" | "newest";
 
 export type DiscoverLayout = "masonry" | "list";
 
-export type DiscoverPlatform = "x" | "linkedin" | "instagram" | "youtube";
+export type DiscoverPlatform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
 export const ALL_PLATFORMS: readonly DiscoverPlatform[] = [
   "x",
   "linkedin",
   "instagram",
   "youtube",
+  "substack",
 ];
 
 export interface DiscoverParams {
@@ -82,6 +83,12 @@ export interface DiscoverPostView {
   platform: string;
   kind: string;
   text: string;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+  subtitle?: string | null;
+  excerpt?: string | null;
+  author?: string | null;
+  readingTimeMinutes?: number | null;
   postedAt: string;
   media: DiscoverMedia | null;
   views: number | null;
@@ -111,6 +118,7 @@ export interface DiscoverBaselineInfo {
 export interface DiscoverPostDetail extends DiscoverPostView {
   origin: string;
   baseline: DiscoverBaselineInfo | null;
+  readerText?: string | null;
 }
 
 export interface DiscoverCounts {
