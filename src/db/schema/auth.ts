@@ -1,4 +1,5 @@
 import { relations } from "drizzle-orm";
+import type { ScrapeCaps } from "@/lib/scraping/run-plan";
 import {
   boolean,
   index,
@@ -173,6 +174,7 @@ export const workspaceSettings = pgTable("workspace_settings", {
   outlierRules: jsonb("outlier_rules").$type<typeof DEFAULT_OUTLIER_RULES>().notNull().default(DEFAULT_OUTLIER_RULES),
   creatorTypes: jsonb("creator_types").$type<string[]>().notNull().default(DEFAULT_CREATOR_TYPES),
   actorChoices: jsonb("actor_choices").$type<Record<string, unknown>>().notNull().default({}),
+  scrapeCaps: jsonb("scrape_caps").$type<ScrapeCaps>().notNull().default({}),
   youtubeStrategy: text("youtube_strategy")
     .$type<"auto" | "rss_api" | "rss_apify" | "apify_only">()
     .notNull()

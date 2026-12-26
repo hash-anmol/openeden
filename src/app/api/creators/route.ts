@@ -60,6 +60,8 @@ export async function POST(request: NextRequest) {
       defaultIncludeReplies: ctx.workspace.settings.defaultIncludeReplies,
       defaultIncludeReposts: ctx.workspace.settings.defaultIncludeReposts,
       syncMetadata: parsed.data.syncMetadata,
+      autoScrape: parsed.data.autoScrape,
+      requestedBy: ctx.user.id,
     });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

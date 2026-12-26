@@ -2,6 +2,7 @@ import { pool } from "@/lib/db";
 import { getAdapter } from "@/lib/adapters";
 import type { NormalizedDatasetItem } from "@/lib/adapters/types";
 import { computeAccountSince } from "@/lib/scraping/watermark";
+import { YOUTUBE_FREE_RSS_BACKFILL_LIMIT } from "@/lib/scraping/constants";
 import { resolveYouTubeChannelId } from "@/lib/youtube/channel-id";
 import {
   fetchYouTubeChannelStats,
@@ -208,7 +209,7 @@ export async function fetchYouTubeTier1Items(input: {
         lastScrapedAt: account?.lastScrapedAt,
         hasPosts: seenVideoIds.size > 0,
       });
-    for (const entry of rss.entries) {
+    for (const entry of rss.entries.slice(0, YOUTUBE_FREE_RSS_BACKFILL_LIMIT)) {
       if (seenVideoIds.has(entry.videoId)) continue;
       if (since) {
         const published = new Date(entry.publishedAt);

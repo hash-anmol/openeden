@@ -24,6 +24,7 @@ export const createCreatorSchema = z.object({
   excludeFromFeed: z.boolean().optional(),
   baseline: z.string().max(40).optional(),
   syncMetadata: z.boolean().optional(),
+  autoScrape: z.boolean().optional(),
 });
 
 export const updateCreatorSchema = z.object({

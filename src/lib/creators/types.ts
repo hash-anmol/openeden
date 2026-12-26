@@ -35,6 +35,9 @@ export interface DirectoryCreator extends TrackingState {
   location: string | null;
   joined: string | null;
   pending: boolean;
+  configId?: string | null;
+  lastRunAt?: string | null;
+  unscraped?: boolean;
   nextRunAt?: string | null;
   lastError?: string | null;
   metadataStatus?: "synced" | "pending" | "none";
@@ -113,6 +116,9 @@ export interface ProfileAccount extends TrackingState {
   postsCount: number;
   lastScrapedAt: string | null;
   pending: boolean;
+  configId?: string | null;
+  lastRunAt?: string | null;
+  unscraped?: boolean;
   nextRunAt?: string | null;
   lastError?: string | null;
   metadataStatus?: "synced" | "pending" | "none";
@@ -152,4 +158,5 @@ export interface CreatorsDirectoryData {
   memberships: Record<string, string[]>;
   breakoutX: number;
   defaults: { includeReplies: boolean; includeReposts: boolean };
+  demoMode?: boolean;
 }

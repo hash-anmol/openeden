@@ -13,6 +13,15 @@ const LimitQuery = z.object({
     .optional(),
 });
 
+const CreateRunBody = z
+  .object({
+    targetConfigIds: z.array(z.string().trim().min(1)).max(500).optional(),
+    dueOnly: z.boolean().optional(),
+    platforms: z.array(z.enum(["x", "linkedin", "instagram", "youtube"])).optional(),
+    scrapeKind: z.enum(["backfill", "ongoing"]).optional(),
+  })
+  .strict();
+
 export async function GET(request: Request) {
   const ctx = await getActiveContext();
   if (!ctx) return unauthorized();
@@ -34,14 +43,35 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   const ctx = await getActiveContext();
   if (!ctx) return unauthorized();
+  let parsedBody: z.infer<typeof CreateRunBody> = {};
+  const rawBody = await request.text().catch(() => "");
+  if (rawBody.trim()) {
+    let json: unknown;
+    try {
+      json = JSON.parse(rawBody);
+    } catch {
+      return badRequest("Invalid JSON body.");
+    }
+    const parsed = CreateRunBody.safeParse(json);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const path = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+      return badRequest(issue?.message ? `${path}${issue.message}` : "Invalid request body.");
+    }
+    parsedBody = parsed.data;
+  }
   try {
     const run = await createRunForWorkspace({
       workspaceId: ctx.workspace.id,
       trigger: "manual",
       requestedBy: ctx.user.id,
+      targetConfigIds: parsedBody.targetConfigIds,
+      dueOnly: parsedBody.dueOnly,
+      platforms: parsedBody.platforms,
+      scrapeKind: parsedBody.scrapeKind,
     });
     return NextResponse.json({ run }, { status: 201 });
   } catch (err) {

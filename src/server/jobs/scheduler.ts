@@ -1,6 +1,7 @@
 import type { Job } from "pg-boss";
 import { pool } from "@/lib/db";
 import {
+  isWorkspaceDue,
   nextDailyRunAt,
   pickDueWorkspaces,
   type SchedulerCandidate,
@@ -30,13 +31,10 @@ export interface SchedulerRunSummary {
   errors: string[];
 }
 
-interface CandidateRow {
+interface WorkspaceCandidateRow {
   workspace_id: string;
   timezone: string;
   daily_time: string;
-  next_run_at: Date | string | null;
-  last_run_at: Date | string | null;
-  enabled_configs: number;
   active_runs: number;
 }
 
@@ -46,15 +44,12 @@ function toDate(value: Date | string | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-export async function loadSchedulerCandidates(workspaceId?: string): Promise<SchedulerCandidate[]> {
-  const res = await pool.query(
+export async function loadSchedulerCandidates(
+  workspaceId?: string,
+  now: Date = new Date(),
+): Promise<SchedulerCandidate[]> {
+  const wsRes = await pool.query(
     `select ws.workspace_id, ws.timezone, ws.daily_time,
-            (select min(tc.next_run_at) from tracking_configs tc
-              where tc.workspace_id = ws.workspace_id and tc.enabled = true) as next_run_at,
-            (select max(tc.last_run_at) from tracking_configs tc
-              where tc.workspace_id = ws.workspace_id and tc.enabled = true) as last_run_at,
-            (select count(*)::int from tracking_configs tc
-              where tc.workspace_id = ws.workspace_id and tc.enabled = true) as enabled_configs,
             (select count(*)::int from scrape_runs sr
               where sr.workspace_id = ws.workspace_id and sr.status in ('queued', 'running')) as active_runs
        from workspace_settings ws
@@ -62,16 +57,86 @@ export async function loadSchedulerCandidates(workspaceId?: string): Promise<Sch
       order by ws.workspace_id asc`,
     [workspaceId ?? null],
   );
-  const candidates: SchedulerCandidate[] = [];
-  for (const row of res.rows as CandidateRow[]) {
-    if (Number(row.enabled_configs ?? 0) <= 0) continue;
-    candidates.push({
-      workspaceId: String(row.workspace_id),
-      timezone: String(row.timezone ?? "UTC"),
-      dailyTime: String(row.daily_time ?? "06:00"),
+  const configRes = await pool.query(
+    `select tc.id, tc.workspace_id, tc.next_run_at, tc.last_run_at
+       from tracking_configs tc
+       left join creator_platform_accounts a on a.id = tc.account_id
+      where tc.enabled = true and (a.id is null or a.enabled = true)
+        and ($1::text is null or tc.workspace_id = $1)
+      order by tc.workspace_id asc, tc.created_at asc, tc.id asc`,
+    [workspaceId ?? null],
+  );
+  const configsByWorkspace = new Map<
+    string,
+    { id: string; nextRunAt: Date | null; lastRunAt: Date | null }[]
+  >();
+  for (const row of configRes.rows as {
+    id: string;
+    workspace_id: string;
+    next_run_at: Date | string | null;
+    last_run_at: Date | string | null;
+  }[]) {
+    const key = String(row.workspace_id);
+    const list = configsByWorkspace.get(key) ?? [];
+    list.push({
+      id: String(row.id),
       nextRunAt: toDate(row.next_run_at),
       lastRunAt: toDate(row.last_run_at),
-      activeRuns: Number(row.active_runs ?? 0),
+    });
+    configsByWorkspace.set(key, list);
+  }
+
+  const candidates: SchedulerCandidate[] = [];
+  for (const row of wsRes.rows as WorkspaceCandidateRow[]) {
+    const workspaceIdValue = String(row.workspace_id);
+    const timezone = String(row.timezone ?? "UTC");
+    const dailyTime = String(row.daily_time ?? "06:00");
+    const activeRuns = Number(row.active_runs ?? 0);
+    const configs = configsByWorkspace.get(workspaceIdValue) ?? [];
+    if (!configs.length) continue;
+
+    const dueConfigIds = configs
+      .filter((config) =>
+        isWorkspaceDue(
+          {
+            workspaceId: workspaceIdValue,
+            timezone,
+            dailyTime,
+            nextRunAt: config.nextRunAt,
+            lastRunAt: config.lastRunAt,
+            activeRuns: 0,
+          },
+          now,
+        ),
+      )
+      .map((config) => config.id);
+
+    if (dueConfigIds.length) {
+      candidates.push({
+        workspaceId: workspaceIdValue,
+        timezone,
+        dailyTime,
+        nextRunAt: new Date(now.getTime()),
+        lastRunAt: null,
+        activeRuns,
+        dueConfigIds,
+      });
+      continue;
+    }
+
+    const nextTimes = configs
+      .map((config) => config.nextRunAt?.getTime() ?? null)
+      .filter((value): value is number => value !== null);
+    const lastTimes = configs
+      .map((config) => config.lastRunAt?.getTime() ?? null)
+      .filter((value): value is number => value !== null);
+    candidates.push({
+      workspaceId: workspaceIdValue,
+      timezone,
+      dailyTime,
+      nextRunAt: nextTimes.length ? new Date(Math.min(...nextTimes)) : null,
+      lastRunAt: lastTimes.length ? new Date(Math.max(...lastTimes)) : null,
+      activeRuns,
     });
   }
   return candidates;
@@ -81,7 +146,7 @@ export async function runScheduler(
   opts: SchedulerRunDeps & { workspaceId?: string } = {},
 ): Promise<SchedulerRunSummary> {
   const now = opts.now ?? new Date();
-  const candidates = await loadSchedulerCandidates(opts.workspaceId);
+  const candidates = await loadSchedulerCandidates(opts.workspaceId, now);
   const due = pickDueWorkspaces(candidates, now);
   const summary: SchedulerRunSummary = {
     checked: candidates.length,
@@ -94,26 +159,43 @@ export async function runScheduler(
 
   for (const ws of due) {
     const nextAt = nextDailyRunAt(ws.dailyTime, ws.timezone, now);
+    const dueConfigIds = ws.dueConfigIds ?? [];
     try {
       const run = await createRunForWorkspace(
-        { workspaceId: ws.workspaceId, trigger: "scheduled", now },
+        {
+          workspaceId: ws.workspaceId,
+          trigger: "scheduled",
+          now,
+          dueOnly: true,
+          targetConfigIds: dueConfigIds.length ? dueConfigIds : undefined,
+        },
         { enqueueJob: opts.enqueueJob },
       );
-      await pool.query(
-        `update tracking_configs
-            set next_run_at = $1, last_run_at = $2, last_error = null, updated_at = $2
-          where workspace_id = $3 and enabled = true`,
-        [nextAt.toISOString(), now.toISOString(), ws.workspaceId],
-      );
+      if (dueConfigIds.length) {
+        await pool.query(
+          `update tracking_configs
+              set next_run_at = $1, updated_at = $2
+            where workspace_id = $3 and id = any($4::text[])`,
+          [nextAt.toISOString(), now.toISOString(), ws.workspaceId, dueConfigIds],
+        );
+      }
       summary.queued.push(run.id);
     } catch (err) {
       if (err instanceof BudgetCapError) {
-        await pool.query(
-          `update tracking_configs
-              set next_run_at = $1, last_error = $2, updated_at = $3
-            where workspace_id = $4 and enabled = true`,
-          [nextAt.toISOString(), err.message, now.toISOString(), ws.workspaceId],
-        );
+        if (dueConfigIds.length) {
+          await pool.query(
+            `update tracking_configs
+                set next_run_at = $1, last_error = $2, updated_at = $3
+              where workspace_id = $4 and id = any($5::text[])`,
+            [
+              nextAt.toISOString(),
+              err.message,
+              now.toISOString(),
+              ws.workspaceId,
+              dueConfigIds,
+            ],
+          );
+        }
         summary.skippedBudget.push(ws.workspaceId);
         continue;
       }

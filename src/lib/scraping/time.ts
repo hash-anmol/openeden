@@ -16,6 +16,7 @@ export interface SchedulerCandidate {
   nextRunAt: Date | null;
   lastRunAt: Date | null;
   activeRuns?: number;
+  dueConfigIds?: string[];
 }
 
 export function parseDailyTime(value: string | null | undefined): { hour: number; minute: number } | null {

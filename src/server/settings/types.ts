@@ -1,6 +1,7 @@
 import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
 import type { OutlierRules } from "@/lib/scoring";
 import type { ActiveYouTubeStrategy, YouTubeStrategySetting } from "@/lib/youtube/config";
+import type { ScrapeCaps } from "@/lib/scraping/run-plan";
 
 export type ActorOverride = { actor?: string; enabled?: boolean };
 export type ActorOverrideMap = Record<string, ActorOverride>;
@@ -17,6 +18,7 @@ export interface SettingsView {
   creatorTypes: string[];
   contributorOptIn: boolean;
   demoMode: boolean;
+  scrapeCaps: ScrapeCaps;
 }
 
 export interface SettingsDraft {

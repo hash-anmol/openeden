@@ -13,11 +13,13 @@ import {
 export function AddCreatorModal({
   creatorTypes,
   defaults,
+  demoMode = false,
   onClose,
   onCreated,
 }: {
   creatorTypes: string[];
   defaults: { includeReplies: boolean; includeReposts: boolean };
+  demoMode?: boolean;
   onClose: () => void;
   onCreated: (handle: string) => void;
 }) {
@@ -29,12 +31,20 @@ export function AddCreatorModal({
   const [name, setName] = useState("");
   const [type, setType] = useState(types[0]);
   const [track, setTrack] = useState(true);
+  const [autoScrape, setAutoScrape] = useState(true);
   const [syncMetadata, setSyncMetadata] = useState(true);
   const [includeReplies, setIncludeReplies] = useState(defaults.includeReplies);
   const [includeReposts, setIncludeReposts] = useState(defaults.includeReposts);
   const [error, setError] = useState<string | null>(null);
   const [duplicateHandle, setDuplicateHandle] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [created, setCreated] = useState<{
+    handle: string;
+    message: string;
+    queued: boolean;
+    batchCount?: number;
+    startsInSeconds?: number;
+  } | null>(null);
 
   const meta = PLATFORMS[platform];
   const detectedPlatform = detectPlatformFromInput(input);
@@ -65,6 +75,7 @@ export function AddCreatorModal({
           name: name.trim() || undefined,
           type,
           track,
+          autoScrape,
           includeReplies,
           includeReposts,
           syncMetadata,
@@ -74,6 +85,12 @@ export function AddCreatorModal({
         error?: string;
         existingHandle?: string;
         creator?: { handle?: string };
+        autoScrape?: {
+          queued?: boolean;
+          batchCount?: number;
+          startsInSeconds?: number;
+          message?: string;
+        };
       };
       if (!res.ok) {
         setError(data.error ?? "Could not add creator. Try again.");
@@ -81,11 +98,30 @@ export function AddCreatorModal({
         setSaving(false);
         return;
       }
-      onCreated(data.creator?.handle ?? parsed.handle);
+      const fallbackMessage = autoScrape
+        ? "Queued (starts in ~60s) · batching with 1 new creator"
+        : "Creator added · scheduled for the next daily run (no immediate scrape).";
+      setCreated({
+        handle: data.creator?.handle ?? parsed.handle,
+        message: data.autoScrape?.message ?? fallbackMessage,
+        queued: Boolean(data.autoScrape?.queued),
+        batchCount: data.autoScrape?.batchCount,
+        startsInSeconds: data.autoScrape?.startsInSeconds,
+      });
+      setSaving(false);
     } catch {
       setError("Could not reach the server. Try again.");
       setSaving(false);
     }
+  }
+
+  function resetForAnother() {
+    setCreated(null);
+    setInput("");
+    setName("");
+    setError(null);
+    setDuplicateHandle(null);
+    setSaving(false);
   }
 
   return (
@@ -98,6 +134,62 @@ export function AddCreatorModal({
         aria-label="Add creator"
         onClick={(e) => e.stopPropagation()}
       >
+        {created ? (
+          <div>
+            <div className="modal-head">
+              <div>
+                <h2 className="modal-title">Creator added</h2>
+                <div className="modal-sub">
+                  @{created.handle} is now tracked on {meta.name}.
+                </div>
+              </div>
+              <button type="button" className="close-x" aria-label="Close" onClick={onClose}>
+                <CreatorIcon name="x" size={17} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div
+                id="add-creator-status"
+                role="status"
+                aria-live="polite"
+                style={{
+                  border: "1px solid #2b3a2f",
+                  background: "rgba(64, 160, 99, 0.12)",
+                  color: "#b8e6c5",
+                  borderRadius: 10,
+                  padding: "12px 14px",
+                  fontSize: 13.5,
+                  lineHeight: 1.45,
+                }}
+              >
+                {created.message}
+              </div>
+              <div className="help-line" style={{ marginTop: 10 }}>
+                {created.queued
+                  ? "New creators added within the next 60 seconds join this same micro-batch."
+                  : "You can start a targeted scrape any time from the creators directory."}
+                {demoMode
+                  ? " Demo Mode · mocked run, no external network calls or spend."
+                  : ""}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <div className="mf-right">
+                <button type="button" className="btn" onClick={resetForAnother}>
+                  Add another
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  id="add-creator-view-profile"
+                  onClick={() => onCreated(created.handle)}
+                >
+                  View profile
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={submit} noValidate>
           <div className="modal-head">
             <div>
@@ -252,6 +344,28 @@ export function AddCreatorModal({
               </div>
               <div className="inline-toggle-row">
                 <span style={{ fontSize: 14, color: "#d9dce2" }}>
+                  Start scraping immediately
+                  <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
+                    Queues one debounced micro-batch (~60s). Off schedules the next daily
+                    run only — no immediate paid scrape.
+                    {demoMode
+                      ? " Demo Mode uses mocked data with zero external network calls."
+                      : ""}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle sm ${autoScrape ? "on" : ""}`}
+                  id="add-auto-scrape"
+                  aria-pressed={autoScrape}
+                  aria-label="Start scraping immediately"
+                  onClick={() => setAutoScrape((v) => !v)}
+                >
+                  <span className="knob" />
+                </button>
+              </div>
+              <div className="inline-toggle-row">
+                <span style={{ fontSize: 14, color: "#d9dce2" }}>
                   Fetch latest profile details now
                   <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
                     Free public metadata lookup (avatar, name, bio). Does not run a paid scrape.
@@ -303,6 +417,7 @@ export function AddCreatorModal({
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

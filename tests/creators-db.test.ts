@@ -77,6 +77,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       profileUrl: `https://x.com/${handle.toUpperCase()}?s=20`,
+      autoScrape: false,
     });
     createdCreatorIds.push(result.creator.id);
     createdAccountIds.push(result.account.id);
@@ -126,6 +127,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       maxPosts: 100,
       includeReplies: false,
       includeReposts: true,
+      autoScrape: false,
     });
     createdCreatorIds.push(result.creator.id);
     createdAccountIds.push(result.account.id);
@@ -159,6 +161,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       handle: `@${handle}`,
+      autoScrape: false,
     });
     createdCreatorIds.push(first.creator.id);
     createdAccountIds.push(first.account.id);
@@ -207,6 +210,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       handle: accountHandle.toUpperCase(),
+      autoScrape: false,
     }).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(CreatorServiceError);
     expect(error).toMatchObject({
@@ -222,6 +226,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       handle,
+      autoScrape: false,
     });
     createdCreatorIds.push(created.creator.id);
     createdAccountIds.push(created.account.id);
@@ -292,6 +297,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       handle,
+      autoScrape: false,
     });
     createdCreatorIds.push(created.creator.id);
     createdAccountIds.push(created.account.id);
@@ -317,6 +323,7 @@ describe.skipIf(!dbAvailable)("creators service (database)", () => {
       workspaceId: "ws-demo",
       platform: "x",
       handle,
+      autoScrape: false,
     });
     createdCreatorIds.push(created.creator.id);
     createdAccountIds.push(created.account.id);

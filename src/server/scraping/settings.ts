@@ -7,9 +7,12 @@ import {
   buildRunPlan,
   mergeActorOverrides,
   normalizeActorOverrides,
+  normalizeScrapeCaps,
   type PlanConfigInput,
   type RunPlan,
+  type ScrapeCaps,
 } from "@/lib/scraping/run-plan";
+import type { ScrapeKind } from "@/lib/scraping/types";
 import {
   DEFAULT_BUDGET_CAP_USD,
   MAX_BUDGET_CAP_USD,
@@ -34,6 +37,7 @@ export interface WorkspaceSettingsRecord {
   demoMode: boolean;
   contributorOptIn: boolean;
   actorChoices: Record<string, { actor?: string; enabled?: boolean }>;
+  scrapeCaps: ScrapeCaps;
 }
 
 export function validateApifyTokenFormat(token: string): string | null {
@@ -56,6 +60,7 @@ export function mapSettingsRow(row: Record<string, unknown>): WorkspaceSettingsR
     demoMode: Boolean(row.demo_mode),
     contributorOptIn: Boolean(row.contributor_opt_in),
     actorChoices: normalizeActorOverrides(row.actor_choices),
+    scrapeCaps: normalizeScrapeCaps(row.scrape_caps),
   };
 }
 
@@ -136,6 +141,7 @@ export async function getResolvedActorConfig(
 export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigInput[]> {
   const res = await pool.query(
     `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
+            tc.last_run_at, tc.next_run_at,
             a.creator_id, a.handle as account_handle, a.followers, a.median_views,
             a.enabled as account_enabled, a.include_reposts, a.profile_url,
             c.name as creator_name, c.bio, c.avatar_url
@@ -167,11 +173,22 @@ export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigIn
       enabled: Boolean(row.enabled) && accountEnabled && Boolean(row.account_id),
       includeReposts: Boolean(row.include_reposts),
       profileUrl: row.profile_url ? String(row.profile_url) : null,
+      lastRunAt: row.last_run_at ? new Date(String(row.last_run_at)) : null,
+      nextRunAt: row.next_run_at ? new Date(String(row.next_run_at)) : null,
     };
   });
 }
 
-export async function buildWorkspaceRunPlan(workspaceId: string): Promise<{
+export async function buildWorkspaceRunPlan(
+  workspaceId: string,
+  scope: {
+    targetConfigIds?: string[] | null;
+    dueOnly?: boolean | null;
+    platforms?: string[] | null;
+    scrapeKind?: ScrapeKind | null;
+    now?: Date;
+  } = {},
+): Promise<{
   plan: RunPlan;
   settings: WorkspaceSettingsRecord;
   connection: ConnectionRow;
@@ -184,6 +201,12 @@ export async function buildWorkspaceRunPlan(workspaceId: string): Promise<{
     configs,
     overrides,
     defaultMaxItems: settings.maxPostsPerRun,
+    targetConfigIds: scope.targetConfigIds ?? undefined,
+    dueOnly: scope.dueOnly ?? undefined,
+    platforms: scope.platforms ?? undefined,
+    scrapeKind: scope.scrapeKind ?? undefined,
+    now: scope.now,
+    caps: settings.scrapeCaps,
   });
   return { plan, settings, connection, overrides };
 }

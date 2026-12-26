@@ -122,6 +122,7 @@ export function CreatorsDirectory({
   memberships: initialMemberships,
   breakoutX,
   defaults,
+  demoMode = false,
 }: CreatorsDirectoryData) {
   const router = useRouter();
   const [creators, setCreators] = useState(initialCreators);
@@ -145,6 +146,7 @@ export function CreatorsDirectory({
   const [addToListFor, setAddToListFor] = useState<DirectoryCreator | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyListId, setBusyListId] = useState<string | null>(null);
+  const [busyUnscraped, setBusyUnscraped] = useState(false);
   const [syncingIds, setSyncingIds] = useState<Set<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +223,8 @@ export function CreatorsDirectory({
 
   const liveTracked = creators.filter((c) => c.enabled).length;
   const livePending = creators.filter((c) => c.pending).length;
+  const unscraped = creators.filter((c) => c.enabled && c.unscraped && c.configId);
+  const unscrapedCount = unscraped.length;
   const configureCreator = configureId
     ? creators.find((c) => c.id === configureId) ?? null
     : null;
@@ -246,6 +250,46 @@ export function CreatorsDirectory({
     } else {
       setSortKey(key);
       setSortDir(defaultSortDir(key));
+    }
+  }
+
+  async function triggerUnscrapedScrape() {
+    if (busyUnscraped || unscrapedCount === 0) return;
+    const configIds = unscraped
+      .map((c) => c.configId)
+      .filter((id): id is string => Boolean(id));
+    const platforms = Array.from(new Set(unscraped.map((c) => c.platform)));
+    if (!configIds.length) return;
+    setBusyUnscraped(true);
+    try {
+      const res = await fetch("/api/scraping/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetConfigIds: configIds,
+          scrapeKind: "backfill",
+          platforms,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        run?: { id?: string };
+      };
+      if (!res.ok) throw new Error(data.error ?? "Could not queue the unscraped creators.");
+      setToast(
+        `Queued ${configIds.length} unscraped creator${configIds.length === 1 ? "" : "s"}${
+          demoMode ? " · Demo Mode (mocked, no external spend)" : ""
+        }`,
+      );
+      router.refresh();
+    } catch (error) {
+      setToast(
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not queue the unscraped creators.",
+      );
+    } finally {
+      setBusyUnscraped(false);
     }
   }
 
@@ -700,6 +744,25 @@ export function CreatorsDirectory({
           </p>
         </div>
         <div className="page-head-actions">
+          {unscrapedCount > 0 ? (
+            <button
+              type="button"
+              className="btn"
+              id="scrape-unscraped-btn"
+              disabled={busyUnscraped}
+              onClick={() => void triggerUnscrapedScrape()}
+              title={
+                demoMode
+                  ? "Demo Mode runs use mocked data — no external network calls or spend."
+                  : "Start a targeted backfill scrape for creators that have not run yet."
+              }
+            >
+              <CreatorIcon name="play" size={15} />
+              {busyUnscraped
+                ? "Queueing…"
+                : `Scrape ${unscrapedCount} unscraped creator${unscrapedCount === 1 ? "" : "s"}`}
+            </button>
+          ) : null}
           <Link href="/settings" className="btn" id="creators-settings-btn">
             <CreatorIcon name="sliders" size={16} /> Scrape settings
           </Link>
@@ -955,6 +1018,7 @@ export function CreatorsDirectory({
         <AddCreatorModal
           creatorTypes={creatorTypes}
           defaults={defaults}
+          demoMode={demoMode}
           onClose={() => setAddOpen(false)}
           onCreated={(handle) => {
             setAddOpen(false);

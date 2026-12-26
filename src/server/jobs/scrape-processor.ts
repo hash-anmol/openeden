@@ -18,8 +18,16 @@ import {
   STEP_NAMES,
 } from "@/lib/scraping/constants";
 import { roundUsd } from "@/lib/scraping/budget-math";
-import { estimatePlatformReserveUsd, plannedPlatformMap, type ScrapeTarget } from "@/lib/scraping/run-plan";
-import type { PublicRun, RunLog, RunLogEntry, RunStep } from "@/lib/scraping/types";
+import {
+  estimatePlatformReserveUsd,
+  plannedPlatformMap,
+  resolveTargetMaxItems,
+  MAX_POSTS_PER_BATCH,
+  type ScrapeCaps,
+  type ScrapeTarget,
+} from "@/lib/scraping/run-plan";
+import { nextDailyRunAt } from "@/lib/scraping/time";
+import type { PublicRun, RunLog, RunLogEntry, RunStep, ScrapeKind } from "@/lib/scraping/types";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import { BudgetCapError } from "@/server/scraping/errors";
 import { mapRunRow, type ConnectionRow } from "@/server/scraping/mappers";
@@ -68,6 +76,7 @@ interface PlatformRunState {
   targets: ScrapeTarget[];
   reserveUsd: number;
   maxItems: number;
+  scrapeKind: ScrapeKind;
   runId: string | null;
   datasetId: string | null;
   status: "pending" | "started" | "succeeded" | "failed";
@@ -84,6 +93,7 @@ export interface ScrapeBatch {
   platform: Platform;
   actor: string;
   isFallback: boolean;
+  scrapeKind: ScrapeKind;
   maxItems: number;
   targets: ScrapeTarget[];
   reserveUsd: number;
@@ -96,44 +106,89 @@ function normalizeTargetHandle(handle: string): string {
 }
 
 export function buildScrapeBatches(
-  entries: { platform: Platform; actor: string; isFallback: boolean; maxItems: number; targets: ScrapeTarget[] }[],
+  entries: {
+    platform: Platform;
+    actor: string;
+    isFallback: boolean;
+    scrapeKind?: ScrapeKind;
+    maxItems?: number;
+    targets: ScrapeTarget[];
+  }[],
   watermarks: Map<string, AccountWatermarkState>,
+  options: { caps?: ScrapeCaps | null } = {},
 ): ScrapeBatch[] {
   const batches: ScrapeBatch[] = [];
   for (const entry of entries) {
     const groups = new Map<
       string,
-      { targets: ScrapeTarget[]; since?: Date; includeReposts: boolean }
+      {
+        platform: Platform;
+        actor: string;
+        isFallback: boolean;
+        scrapeKind: ScrapeKind;
+        maxItems: number;
+        targets: ScrapeTarget[];
+        since?: Date;
+        includeReposts: boolean;
+      }
     >();
     for (const target of entry.targets) {
       const watermark = watermarks.get(target.accountId);
       const since = watermark?.since;
       const includeReposts = Boolean(target.includeReposts);
-      const key = `${since ? since.toISOString() : "backfill"}|${includeReposts ? "reposts" : "no-reposts"}`;
+      const scrapeKind: ScrapeKind = since
+        ? "ongoing"
+        : (target.scrapeKind ?? entry.scrapeKind ?? "backfill");
+      const maxItems = resolveTargetMaxItems(
+        entry.platform,
+        scrapeKind,
+        target.maxItems,
+        options.caps,
+      );
+      const normalizedTarget: ScrapeTarget = { ...target, maxItems, scrapeKind };
+      const key = `${scrapeKind}|${since ? since.toISOString() : "backfill"}|${
+        includeReposts ? "reposts" : "no-reposts"
+      }|${maxItems}`;
       let group = groups.get(key);
       if (!group) {
-        group = { targets: [], since, includeReposts };
+        group = {
+          platform: entry.platform,
+          actor: entry.actor,
+          isFallback: entry.isFallback,
+          scrapeKind,
+          maxItems,
+          targets: [],
+          since,
+          includeReposts,
+        };
         groups.set(key, group);
       }
-      group.targets.push(target);
+      group.targets.push(normalizedTarget);
     }
     for (const group of groups.values()) {
-      const maxItems = Math.max(1, ...group.targets.map((target) => target.maxItems || 200));
-      batches.push({
-        platform: entry.platform,
-        actor: entry.actor,
-        isFallback: entry.isFallback,
-        maxItems,
-        targets: group.targets,
-        since: group.since,
-        includeReposts: group.includeReposts,
-        reserveUsd: estimatePlatformReserveUsd(
-          entry.platform,
-          group.targets.length,
-          maxItems,
-          entry.actor,
-        ),
-      });
+      const perBatch = Math.max(
+        1,
+        Math.floor(MAX_POSTS_PER_BATCH / Math.max(1, group.maxItems)),
+      );
+      for (let index = 0; index < group.targets.length; index += perBatch) {
+        const targets = group.targets.slice(index, index + perBatch);
+        batches.push({
+          platform: group.platform,
+          actor: group.actor,
+          isFallback: group.isFallback,
+          scrapeKind: group.scrapeKind,
+          maxItems: group.maxItems,
+          targets,
+          since: group.since,
+          includeReposts: group.includeReposts,
+          reserveUsd: estimatePlatformReserveUsd(
+            group.platform,
+            targets,
+            undefined,
+            group.actor,
+          ),
+        });
+      }
     }
   }
   return batches;
@@ -368,6 +423,9 @@ export async function processScrapeRun(
   const startedAt = run.startedAt ? new Date(run.startedAt) : nowFn();
   let reservedUsd = run.reservedUsd;
   let finalized = false;
+  let platformRuns: PlatformRunState[] = [];
+  let plannedConfigIds: string[] = [];
+  let runSettings: WorkspaceSettingsRecord | null = null;
 
   const markStep = (name: string, status: RunStep["status"], detail?: string) => {
     const idx = steps.findIndex((s) => s.name === name);
@@ -411,6 +469,8 @@ export async function processScrapeRun(
     actor?: string | null;
     apifyRunId?: string | null;
     datasetId?: string | null;
+    succeededConfigIds?: string[];
+    failedTargets?: { configId: string; error: string }[];
   }): Promise<ProcessScrapeRunResult> => {
     const finished = nowFn();
     const durationMs = Math.max(0, finished.getTime() - startedAt.getTime());
@@ -454,12 +514,63 @@ export async function processScrapeRun(
         runId,
       ])
       .catch(() => undefined);
-    await pool
-      .query(
-        "update tracking_configs set last_run_at = $1, last_error = $2, updated_at = $1 where workspace_id = $3 and enabled = true",
-        [finished.toISOString(), params.status === "failed" ? params.error ?? "Run failed" : null, workspaceId],
-      )
-      .catch(() => undefined);
+    const succeededIds = Array.from(
+      new Set(
+        params.succeededConfigIds ??
+          platformRuns
+            .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+            .flatMap((entry) => entry.targets.map((target) => String(target.configId))),
+      ),
+    );
+    const succeededSet = new Set(succeededIds);
+    const failedMap = new Map<string, string>();
+    if (params.failedTargets) {
+      for (const item of params.failedTargets) {
+        if (!succeededSet.has(item.configId)) failedMap.set(item.configId, item.error);
+      }
+    } else {
+      for (const entry of platformRuns) {
+        if (entry.status !== "failed") continue;
+        const entryError = entry.error ?? params.error ?? "Scrape target failed";
+        for (const target of entry.targets) {
+          if (!succeededSet.has(String(target.configId))) {
+            failedMap.set(String(target.configId), entryError);
+          }
+        }
+      }
+      if (params.status === "failed" && failedMap.size === 0) {
+        const fallbackError = params.error ?? "Run failed";
+        for (const configId of plannedConfigIds) {
+          if (!succeededSet.has(configId)) failedMap.set(configId, fallbackError);
+        }
+      }
+    }
+    if (succeededIds.length) {
+      const nextSchedule = nextDailyRunAt(
+        runSettings?.dailyTime ?? "06:00",
+        runSettings?.timezone ?? "UTC",
+        finished,
+      );
+      await pool
+        .query(
+          `update tracking_configs
+              set last_run_at = $1, last_error = null, next_run_at = $2, updated_at = $1
+            where workspace_id = $3 and id = any($4::text[])`,
+          [finished.toISOString(), nextSchedule.toISOString(), workspaceId, succeededIds],
+        )
+        .catch(() => undefined);
+    }
+    for (const [configId, error] of failedMap) {
+      if (succeededSet.has(configId)) continue;
+      await pool
+        .query(
+          `update tracking_configs
+              set last_error = $1, updated_at = $2
+            where workspace_id = $3 and id = $4`,
+          [sanitizeError(error), finished.toISOString(), workspaceId, configId],
+        )
+        .catch(() => undefined);
+    }
     return {
       runId,
       status: params.status,
@@ -471,13 +582,26 @@ export async function processScrapeRun(
   };
 
   try {
-    const { plan, settings, connection } = await buildWorkspaceRunPlan(workspaceId);
+    const hasExplicitTargets = run.targetConfigIds.length > 0;
+    const { plan, settings, connection } = await buildWorkspaceRunPlan(workspaceId, {
+      targetConfigIds: hasExplicitTargets ? run.targetConfigIds : undefined,
+      dueOnly: run.dueOnly && !hasExplicitTargets,
+      platforms: run.platforms.length ? run.platforms : undefined,
+      scrapeKind: run.scrapeKind ?? undefined,
+      now: nowFn(),
+    });
+    runSettings = settings;
+    plannedConfigIds = plan.platforms.flatMap((entry) =>
+      entry.targets.map((target) => String(target.configId)),
+    );
     const plannedZeros = plannedPlatformMap(plan);
     const targetAccountIds = plan.platforms.flatMap((entry) =>
       entry.targets.map((target) => target.accountId),
     );
     const watermarks = await loadAccountWatermarks(targetAccountIds);
-    const batches = buildScrapeBatches(plan.platforms, watermarks);
+    const batches = buildScrapeBatches(plan.platforms, watermarks, {
+      caps: settings.scrapeCaps,
+    });
     const batchReserveTotal = roundUsd(
       batches.reduce((sum, batch) => sum + batch.reserveUsd, 0),
       6,
@@ -486,7 +610,6 @@ export async function processScrapeRun(
       Math.max(plan.reserveUsd, batchReserveTotal),
       6,
     );
-    let platformRuns: PlatformRunState[] = [];
     let client: ApifyClient | null = null;
     let token = "";
     let demo = false;
@@ -545,6 +668,7 @@ export async function processScrapeRun(
         targets: batch.targets,
         reserveUsd: batch.reserveUsd,
         maxItems: batch.maxItems,
+        scrapeKind: batch.scrapeKind,
         since: batch.since,
         includeReposts: batch.includeReposts,
         runId: storedRunIds[index] ?? null,
@@ -609,14 +733,15 @@ export async function processScrapeRun(
       }
 
       const workspaceDemo = settings.demoMode || isDemoMode() || connection.status === "demo";
-      const youtubeEntry = plan.platforms.find((entry) => entry.platform === "youtube") ?? null;
-      if (!workspaceDemo && youtubeEntry) {
+      const youtubeEntries = plan.platforms.filter((entry) => entry.platform === "youtube");
+      const youtubeTargets = youtubeEntries.flatMap((entry) => entry.targets);
+      if (!workspaceDemo && youtubeTargets.length) {
         try {
           const runtime = await getYouTubeRuntimeConfig(workspaceId);
           if (runtime.activeStrategy === "RSS + YouTube API" && runtime.apiKey) {
             const tier1 = await fetchYouTubeTier1Items({
               workspaceId,
-              targets: youtubeEntry.targets.map((target) => ({
+              targets: youtubeTargets.map((target) => ({
                 accountId: target.accountId,
                 handle: target.handle,
                 name: target.name,
@@ -640,7 +765,10 @@ export async function processScrapeRun(
           addLog("warn", `YouTube Tier 1 discovery failed; falling back to Apify: ${sanitizeError(err)}`);
         }
       }
-      const youtubeTier1Discount = youtubeTier1Result && youtubeEntry ? youtubeEntry.reserveUsd : 0;
+      const youtubeTier1Discount =
+        youtubeTier1Result && youtubeTargets.length
+          ? youtubeEntries.reduce((sum, entry) => sum + entry.reserveUsd, 0)
+          : 0;
       const reserveAmountUsd = roundUsd(
         Math.max(0, effectivePlanReserveUsd - youtubeTier1Discount),
         6,
@@ -732,13 +860,13 @@ export async function processScrapeRun(
       for (const batch of batches) {
         if (youtubeTier1Result && batch.platform === "youtube") {
           if (!platformRuns.some((entry) => entry.platform === "youtube" && entry.tier1)) {
-            const youtubeTargetEntry = plan.platforms.find((entry) => entry.platform === "youtube");
             platformRuns.push({
               platform: "youtube",
               actor: batch.actor,
-              targets: youtubeTargetEntry?.targets ?? batch.targets,
+              targets: youtubeTargets,
               reserveUsd: 0,
               maxItems: batch.maxItems,
+              scrapeKind: batch.scrapeKind,
               runId: null,
               datasetId: null,
               status: "succeeded",
@@ -756,6 +884,7 @@ export async function processScrapeRun(
           targets: batch.targets,
           reserveUsd: batch.reserveUsd,
           maxItems: batch.maxItems,
+          scrapeKind: batch.scrapeKind,
           since: batch.since,
           includeReposts: batch.includeReposts,
           runId: null,
@@ -1277,6 +1406,26 @@ export async function processScrapeRun(
         runId,
       ])
       .catch(() => undefined);
+    const succeededIds = new Set(
+      platformRuns
+        .filter((entry) => entry.status === "succeeded" && (entry.runId || entry.tier1))
+        .flatMap((entry) => entry.targets.map((target) => String(target.configId))),
+    );
+    const failedIds = platformRuns
+      .filter((entry) => entry.status === "failed")
+      .flatMap((entry) => entry.targets.map((target) => String(target.configId)));
+    const targetIdsToFail = (failedIds.length ? failedIds : plannedConfigIds).filter(
+      (configId) => !succeededIds.has(configId),
+    );
+    if (targetIdsToFail.length) {
+      await pool
+        .query(
+          `update tracking_configs set last_error = $1, updated_at = $2
+            where workspace_id = $3 and id = any($4::text[])`,
+          [sanitizeError(message), nowFn().toISOString(), workspaceId, targetIdsToFail],
+        )
+        .catch(() => undefined);
+    }
     return { runId, status: "failed", error: message };
   }
 }

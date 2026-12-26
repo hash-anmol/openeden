@@ -8,6 +8,7 @@ import {
   isPlatformOn,
   mergeActorOverrides,
   normalizeActorOverrides,
+  normalizeScrapeCaps,
   resolvePlatformActor,
   type ActorOverrides,
 } from "@/lib/scraping/run-plan";
@@ -156,6 +157,7 @@ function buildSettingsView(row: WorkspaceSettingsRow, capUsd?: number): Settings
     creatorTypes: readCreatorTypes(row.creatorTypes),
     contributorOptIn: row.contributorOptIn,
     demoMode: row.demoMode,
+    scrapeCaps: normalizeScrapeCaps(row.scrapeCaps),
   };
 }
 
@@ -343,6 +345,7 @@ export interface UpdateWorkspaceSettingsInput {
     outlierRules?: unknown;
     creatorTypes?: unknown;
     demoMode?: boolean;
+    scrapeCaps?: unknown;
   };
 }
 
@@ -427,6 +430,12 @@ export async function updateWorkspaceSettings(
       throw new SettingsValidationError("demoMode must be a boolean.");
     }
     updates.demoMode = patch.demoMode;
+  }
+  if (patch.scrapeCaps !== undefined) {
+    if (!patch.scrapeCaps || typeof patch.scrapeCaps !== "object" || Array.isArray(patch.scrapeCaps)) {
+      throw new SettingsValidationError("Scrape caps must be an object.");
+    }
+    updates.scrapeCaps = normalizeScrapeCaps(patch.scrapeCaps);
   }
 
   const hasSettingsUpdate = Object.keys(updates).length > 0;

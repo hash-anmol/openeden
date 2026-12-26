@@ -1,7 +1,8 @@
 import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
-export type RunTrigger = "scheduled" | "manual" | "onboarding";
+export type RunTrigger = "scheduled" | "manual" | "onboarding" | "auto";
+export type ScrapeKind = "backfill" | "ongoing";
 
 export const ACTIVE_RUN_STATUSES: RunStatus[] = ["queued", "running"];
 export const TERMINAL_RUN_STATUSES: RunStatus[] = ["succeeded", "partial", "failed"];
@@ -45,6 +46,10 @@ export interface PublicRun {
   apifyRunId: string | null;
   datasetId: string | null;
   createdAt: string;
+  targetConfigIds: string[];
+  dueOnly: boolean;
+  platforms: string[];
+  scrapeKind: ScrapeKind | null;
 }
 
 export interface PublicConnection {

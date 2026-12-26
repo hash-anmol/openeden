@@ -66,7 +66,11 @@ async function cleanup() {
     await pool.query("delete from creators where id = any($1::text[])", [createdCreators]);
     createdCreators.length = 0;
   }
+  await pool.query("delete from usage_events where workspace_id = $1", [workspaceId]);
+  await pool.query("delete from scrape_runs where workspace_id = $1", [workspaceId]);
+  await pool.query("delete from scrape_jobs where workspace_id = $1", [workspaceId]);
   await pool.query("delete from tracking_configs where workspace_id = $1", [workspaceId]);
+  await pool.query("delete from provider_connections where workspace_id = $1", [workspaceId]);
   await pool.query("delete from workspace_settings where workspace_id = $1", [workspaceId]);
   await pool.query("delete from workspace_members where workspace_id = $1", [workspaceId]);
   await pool.query("delete from workspaces where id = $1", [workspaceId]);
@@ -83,16 +87,19 @@ describe.skipIf(!dbAvailable)("creator tracking lifecycle (database)", () => {
     await pool.end();
   });
 
-  it("sets next_run_at to the workspace's next daily slot when adding a creator", async () => {
+  it("sets next_run_at to now for auto-scrape and the next daily slot when opted out", async () => {
     await setupWorkspace();
     const before = new Date();
     const handle = `zz_${suffix.slice(0, 6)}_s`;
-    const created = await createCreatorForWorkspace({
-      workspaceId,
-      platform: "x",
-      handle,
-      syncMetadata: false,
-    });
+    const created = await createCreatorForWorkspace(
+      {
+        workspaceId,
+        platform: "x",
+        handle,
+        syncMetadata: false,
+      },
+      { enqueueJob: async () => "job-track-auto", updateJob: async () => null },
+    );
     createdCreators.push(created.creator.id);
     const after = new Date();
 
@@ -102,10 +109,30 @@ describe.skipIf(!dbAvailable)("creator tracking lifecycle (database)", () => {
       .where(eq(trackingConfigs.accountId, created.account.id));
     expect(config).toBeTruthy();
     expect(config.nextRunAt).toBeInstanceOf(Date);
+    expect(config.nextRunAt!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(config.nextRunAt!.getTime()).toBeLessThanOrEqual(after.getTime());
+
+    const scheduledHandle = `zz_${suffix.slice(0, 6)}_n`;
+    const scheduled = await createCreatorForWorkspace(
+      {
+        workspaceId,
+        platform: "x",
+        handle: scheduledHandle,
+        syncMetadata: false,
+        autoScrape: false,
+      },
+      { enqueueJob: async () => null, updateJob: async () => null },
+    );
+    createdCreators.push(scheduled.creator.id);
+    const [scheduledConfig] = await db
+      .select()
+      .from(trackingConfigs)
+      .where(eq(trackingConfigs.accountId, scheduled.account.id));
+    expect(scheduledConfig.nextRunAt).toBeInstanceOf(Date);
     const expectedLower = nextDailyRunAt("06:00", "Asia/Kolkata", before).getTime();
     const expectedUpper = nextDailyRunAt("06:00", "Asia/Kolkata", after).getTime();
-    expect(config.nextRunAt!.getTime()).toBeGreaterThanOrEqual(expectedLower);
-    expect(config.nextRunAt!.getTime()).toBeLessThanOrEqual(expectedUpper);
+    expect(scheduledConfig.nextRunAt!.getTime()).toBeGreaterThanOrEqual(expectedLower);
+    expect(scheduledConfig.nextRunAt!.getTime()).toBeLessThanOrEqual(expectedUpper);
   });
 
   it("backfills creator profile metadata on existing creators during a scrape upsert", async () => {
@@ -363,6 +390,7 @@ describe.skipIf(!dbAvailable)("creator tracking lifecycle (database)", () => {
       profileUrl: `https://www.youtube.com/channel/UCAbCdEfGhIjKlMnOpQrStUv`,
       syncMetadata: true,
       metadataFetcher,
+      autoScrape: false,
     });
     createdCreators.push(created.creator.id);
 
@@ -404,6 +432,7 @@ describe.skipIf(!dbAvailable)("creator tracking lifecycle (database)", () => {
       platform: "youtube",
       handle,
       syncMetadata: true,
+      autoScrape: false,
       metadataFetcher: async () => ({
         ok: false,
         code: "CONSENT",

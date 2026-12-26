@@ -1,4 +1,5 @@
 export const MAX_WORKSPACE_CONCURRENT_RUNS = 2;
+export const YOUTUBE_FREE_RSS_BACKFILL_LIMIT = 15;
 export const RAW_RETENTION_DAYS = 30;
 export const MIN_BUDGET_CAP_USD = 1;
 export const MAX_BUDGET_CAP_USD = 100;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { db, pool } from "@/lib/db";
+import { isDemoMode } from "@/lib/env";
 import {
   creatorPlatformAccounts,
   creators,
@@ -29,6 +30,11 @@ import {
   type YouTubeMetadataFetchResult,
 } from "@/lib/creators/youtube-metadata";
 import { nextDailyRunAt } from "@/lib/scraping/time";
+import {
+  autoScrapeQueuedMessage,
+  enqueueOrMergeTargetRun,
+  type CreateRunDeps,
+} from "@/server/scraping/run-service";
 import {
   normalizeBaseline,
   normalizeFrequency,
@@ -108,7 +114,9 @@ type DirectoryQueryRow = {
   baseline: string;
   lastScrapedAt: Date | string | null;
   raw: unknown;
+  configId: string | null;
   nextRunAt: Date | string | null;
+  lastRunAt: Date | string | null;
   lastError: string | null;
   postsTracked: number;
   replies: number;
@@ -160,7 +168,9 @@ export async function loadDirectoryCreators(
       a.baseline as "baseline",
       a.last_scraped_at as "lastScrapedAt",
       a.raw as "raw",
+      tc.id as "configId",
       tc.next_run_at as "nextRunAt",
+      tc.last_run_at as "lastRunAt",
       tc.last_error as "lastError",
       coalesce(pc.total, 0)::int as "postsTracked",
       coalesce(pc.replies, 0)::int as "replies",
@@ -175,7 +185,7 @@ export async function loadDirectoryCreators(
       limit 1
     ) a on true
     left join lateral (
-      select tc2.next_run_at, tc2.last_error
+      select tc2.id, tc2.next_run_at, tc2.last_error, tc2.last_run_at
       from tracking_configs tc2
       where tc2.workspace_id = ${workspaceId} and tc2.account_id = a.id
       order by tc2.created_at asc, tc2.id asc
@@ -234,6 +244,9 @@ export async function loadDirectoryCreators(
       location: row.location ?? null,
       joined: row.joined ?? null,
       pending: lastScrapedAt === null && postsTracked === 0,
+      configId: row.configId ? String(row.configId) : null,
+      lastRunAt: toIso(row.lastRunAt),
+      unscraped: row.lastRunAt === null || row.lastRunAt === undefined,
       nextRunAt: toIso(row.nextRunAt),
       lastError: row.lastError ?? null,
       metadataStatus: metadata.status,
@@ -294,6 +307,7 @@ export interface WorkspaceCreatorSettings {
   creatorTypes?: string[] | null;
   defaultIncludeReplies?: boolean;
   defaultIncludeReposts?: boolean;
+  demoMode?: boolean | null;
 }
 
 export async function getCreatorsDirectoryData(
@@ -317,6 +331,7 @@ export async function getCreatorsDirectoryData(
       includeReplies: settings.defaultIncludeReplies ?? true,
       includeReposts: settings.defaultIncludeReposts ?? false,
     },
+    demoMode: Boolean(settings.demoMode),
   };
 }
 
@@ -660,16 +675,39 @@ export interface CreateCreatorParams {
   defaultIncludeReplies?: boolean | null;
   defaultIncludeReposts?: boolean | null;
   syncMetadata?: boolean | null;
+  autoScrape?: boolean | null;
+  requestedBy?: string | null;
   metadataFetcher?: (url: string) => Promise<YouTubeMetadataFetchResult>;
+}
+
+export interface AutoScrapeOutcome {
+  queued: boolean;
+  runId?: string;
+  runStatus?: string;
+  batchCount?: number;
+  startsInSeconds?: number;
+  merged?: boolean;
+  scheduled?: boolean;
+  nextRunAt?: string | null;
+  demoMode?: boolean;
+  error?: string;
+  message?: string;
+}
+
+export interface CreateCreatorDeps extends CreateRunDeps {
+  now?: Date;
 }
 
 export interface CreatorWriteResult {
   creator: typeof creators.$inferSelect;
   account: typeof creatorPlatformAccounts.$inferSelect;
+  trackingConfigId?: string;
+  autoScrape?: AutoScrapeOutcome;
 }
 
 export async function createCreatorForWorkspace(
   params: CreateCreatorParams,
+  deps: CreateCreatorDeps = {},
 ): Promise<CreatorWriteResult> {
   const platform = normalizePlatform(params.platform ?? "x");
   if (!platform) {
@@ -735,11 +773,12 @@ export async function createCreatorForWorkspace(
   const includeReposts =
     params.includeReposts ?? params.defaultIncludeReposts ?? settings?.defaultIncludeReposts ?? false;
   const excludeFromFeed = params.excludeFromFeed ?? false;
+  const demoMode = Boolean(settings?.demoMode) || isDemoMode();
 
   const earlyDuplicate = await findDuplicateCreator(platform, parsed.handleKey);
   if (earlyDuplicate) throw duplicateError(parsed.handle, earlyDuplicate);
 
-  const now = new Date();
+  const now = deps.now ?? new Date();
   const checkedAt = now.toISOString();
   let youTubeMetadata: YouTubeChannelMetadata | null = null;
   let metadataState: MetadataState | null = null;
@@ -748,6 +787,14 @@ export async function createCreatorForWorkspace(
     const shouldFetch = params.syncMetadata ?? true;
     if (!shouldFetch) {
       metadataState = createMetadataState({ status: "pending", checkedAt, retryable: true });
+    } else if (demoMode && !params.metadataFetcher) {
+      metadataState = createMetadataState({
+        status: "pending",
+        error: "Demo Mode: skipped external profile metadata lookup.",
+        code: "DEMO",
+        checkedAt,
+        retryable: true,
+      });
     } else {
       const target =
         resolveYouTubeMetadataUrl(rawInput) ?? resolveYouTubeMetadataUrl(parsed.profileUrl);
@@ -834,11 +881,14 @@ export async function createCreatorForWorkspace(
     platform === "youtube" && metadataState
       ? mergeMetadataState(null, metadataState)
       : null;
-  const nextRunAt = nextDailyRunAt(
+  const autoScrapeRequested = params.autoScrape !== false;
+  const autoScrapeEnabled = autoScrapeRequested && track;
+  const scheduledNextRunAt = nextDailyRunAt(
     settings?.dailyTime ?? "06:00",
     settings?.timezone ?? "UTC",
     now,
   );
+  const nextRunAt = autoScrapeEnabled ? now : track ? scheduledNextRunAt : null;
 
   const [connection] = await db
     .select({ id: providerConnections.id, actorConfig: providerConnections.actorConfig })
@@ -848,13 +898,15 @@ export async function createCreatorForWorkspace(
   const connectionId = connection?.id ?? null;
   const actor = getPlatformActor(platform, connection?.actorConfig ?? null);
 
+  let created: CreatorWriteResult;
   try {
-    return await db.transaction(async (tx) => {
+    created = await db.transaction(async (tx) => {
       const duplicate = await findDuplicateCreator(platform, resolvedHandle);
       if (duplicate) throw duplicateError(resolvedHandle, duplicate);
 
       const creatorId = `cr-${randomUUID()}`;
       const accountId = `cpa-${randomUUID()}`;
+      const trackingConfigId = `tc-${randomUUID()}`;
       const [creatorRow] = await tx
         .insert(creators)
         .values({
@@ -900,7 +952,7 @@ export async function createCreatorForWorkspace(
         })
         .returning();
       await tx.insert(trackingConfigs).values({
-        id: `tc-${randomUUID()}`,
+        id: trackingConfigId,
         workspaceId: params.workspaceId,
         accountId,
         connectionId,
@@ -915,7 +967,7 @@ export async function createCreatorForWorkspace(
         createdAt: now,
         updatedAt: now,
       });
-      return { creator: creatorRow, account: accountRow };
+      return { creator: creatorRow, account: accountRow, trackingConfigId };
     });
   } catch (error) {
     if (error instanceof CreatorServiceError) throw error;
@@ -931,6 +983,75 @@ export async function createCreatorForWorkspace(
     }
     throw error;
   }
+
+  const trackingConfigId = created.trackingConfigId!;
+  let autoScrape: AutoScrapeOutcome;
+  if (!autoScrapeRequested) {
+    autoScrape = {
+      queued: false,
+      scheduled: track,
+      nextRunAt: nextRunAt ? nextRunAt.toISOString() : null,
+      demoMode,
+      message: track
+        ? "Creator added · scheduled for the next daily run (no immediate scrape)."
+        : "Creator added paused (tracking off).",
+    };
+  } else if (!track) {
+    autoScrape = {
+      queued: false,
+      scheduled: false,
+      nextRunAt: null,
+      demoMode,
+      message: "Creator added paused · enable tracking to scrape.",
+    };
+  } else {
+    try {
+      const queued = await enqueueOrMergeTargetRun(
+        {
+          workspaceId: params.workspaceId,
+          trigger: "auto",
+          requestedBy: params.requestedBy ?? undefined,
+          targetConfigIds: [trackingConfigId],
+          platforms: [platform],
+          scrapeKind: "backfill",
+          debounceSeconds: 60,
+          platformKey: platform,
+          now,
+        },
+        { enqueueJob: deps.enqueueJob, updateJob: deps.updateJob },
+      );
+      autoScrape = {
+        queued: true,
+        runId: queued.run.id,
+        runStatus: queued.run.status,
+        batchCount: queued.batchCount,
+        startsInSeconds: queued.startsInSeconds ?? 60,
+        merged: queued.merged,
+        demoMode,
+        message: autoScrapeQueuedMessage(
+          queued.batchCount,
+          queued.startsInSeconds ?? 60,
+          demoMode,
+        ),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not queue scrape";
+      await pool
+        .query(
+          "update tracking_configs set last_error = $1, updated_at = now() where id = $2 and workspace_id = $3",
+          [message.slice(0, 500), trackingConfigId, params.workspaceId],
+        )
+        .catch(() => undefined);
+      autoScrape = {
+        queued: false,
+        error: message,
+        demoMode,
+        message: `Creator added · could not queue immediate scrape: ${message}`,
+      };
+    }
+  }
+
+  return { ...created, autoScrape };
 }
 
 export type UpdateCreatorParams = {

@@ -40,6 +40,7 @@ const Body = z
     outlierRules: OutlierRulesPatch.optional(),
     creatorTypes: z.array(z.string()).optional(),
     demoMode: z.boolean().optional(),
+    scrapeCaps: z.unknown().optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, {
@@ -86,6 +87,7 @@ export async function PATCH(request: Request) {
         outlierRules: parsed.data.outlierRules,
         creatorTypes: parsed.data.creatorTypes,
         demoMode: parsed.data.demoMode,
+        scrapeCaps: parsed.data.scrapeCaps,
       },
     });
     return NextResponse.json(result);
