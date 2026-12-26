@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/BrandMark";
 import { getSetupState, validateSetupToken } from "@/server/setup";
 import { SetupForm } from "./SetupForm";
 
@@ -17,7 +18,7 @@ export default async function SetupPage({
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="sb-brand-mark">OE</span>
+          <span className="sb-brand-mark"><BrandMark size={16} /></span>
           <span className="sb-brand-name">OpenEden</span>
           <span className="sb-brand-oss">OSS</span>
         </div>

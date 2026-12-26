@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="OpenEden">
+  <defs>
+    <linearGradient id="oe-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a5a41"/>
+      <stop offset="1" stop-color="#183626"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#oe-bg)"/>
+  <path fill="#9ae6bf" d="M50 10C31 10 13 19 13 37c0 5.8 2.9 10.5 7.7 13.3C23 42 29 34.5 38.5 29.5 30 36.5 25.5 45 24 54.9c3.8 1.7 8 2.6 12 2.6C54 57.5 57 34 50 10z"/>
+</svg>

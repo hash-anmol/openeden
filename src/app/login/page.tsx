@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Icon, Input } from "@/components/ui";
+import { BrandMark } from "@/components/BrandMark";
+import { Button, Input } from "@/components/ui";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -37,7 +38,7 @@ export default function LoginPage() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="sb-brand-mark"><Icon name="sparkle" size={16} /></span>
+          <span className="sb-brand-mark"><BrandMark size={16} /></span>
           <span className="sb-brand-name">OpenEden</span>
           <span className="sb-brand-oss">OSS</span>
         </div>

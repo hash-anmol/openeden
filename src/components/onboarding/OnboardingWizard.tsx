@@ -26,7 +26,8 @@ import type {
   TestApifyResult,
   XCreatorOption,
 } from "@/lib/onboarding/types";
-import { ArrowRightIcon, EyeIcon, LeafIcon } from "./icons";
+import { BrandMark } from "@/components/BrandMark";
+import { ArrowRightIcon, EyeIcon } from "./icons";
 import { LibraryModal } from "./LibraryModal";
 
 type DraftPatch = Partial<OnboardingDraft>;
@@ -1279,7 +1280,7 @@ export function OnboardingWizard({
       <div className="ob-top">
         <div className="ob-brand">
           <span className="sb-brand-mark">
-            <LeafIcon size={16} />
+            <BrandMark size={16} />
           </span>
           <span className="ob-brand-name">OpenEden</span>
           <span className="ob-brand-tag">Open source · self-hosted</span>
