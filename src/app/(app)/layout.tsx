@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { creatorPlatformAccounts, lists, posts } from "@/db/schema";
 import { requireActiveContext } from "@/server/auth/helpers";
 import { AppShell } from "@/components/AppShell";
+import { isDemoMode } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,7 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
       userName={ctx.user.name}
       userEmail={ctx.user.email}
       workspaceName={ctx.workspace.name}
-      demoMode={ctx.workspace.settings.demoMode}
+      demoMode={ctx.workspace.settings.demoMode || isDemoMode()}
       counts={{
         posts: postCount?.n ?? 0,
         creators: creatorCount?.n ?? 0,

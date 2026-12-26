@@ -98,6 +98,7 @@ export interface LastRunSummary {
 
 export interface SettingsSnapshot {
   fetchedAt: string;
+  instanceDemoMode?: boolean;
   user: { name: string; email: string; role: string };
   workspace: {
     id: string;

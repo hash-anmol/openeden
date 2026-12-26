@@ -224,6 +224,14 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     setSnap((prev) => ({ ...prev, workspace: { ...prev.workspace, name } }));
   }
 
+  function handleDemoModeChange(demoMode: boolean) {
+    setSnap((prev) => ({
+      ...prev,
+      workspace: { ...prev.workspace, demoMode },
+      settings: { ...prev.settings, demoMode },
+    }));
+  }
+
   return (
     <>
       <Link href="/discover" className="back-link" id="back-from-settings">
@@ -263,6 +271,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           <AccountCard
             snapshot={snap}
             onWorkspaceNameChange={handleWorkspaceNameChange}
+            onDemoModeChange={handleDemoModeChange}
             notify={notify}
           />
 

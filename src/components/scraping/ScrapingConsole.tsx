@@ -627,7 +627,7 @@ export function ScrapingConsole({
         <ScrapingIcon name="info" size={14} />
         <span>
           {snapshot.demoMode
-            ? "Demo console: runs use a mocked Apify client and fixture dataset — no Apify call is made and no external spend occurs. Holds, settlement and run state still flow through Postgres."
+            ? "Demo Mode — simulated posts (no live scraping). Runs use a mocked Apify client and fixture dataset — no Apify call is made and no external spend occurs. Holds, settlement and run state still flow through Postgres."
             : "Runs use your encrypted Apify key inside the worker. Dataset items are deduped by platform + post ID; costs settle from Apify's reported usageTotalUsd."}
         </span>
       </div>

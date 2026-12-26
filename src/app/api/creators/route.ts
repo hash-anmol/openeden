@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
       creatorTypes: ctx.workspace.settings.creatorTypes,
       defaultIncludeReplies: ctx.workspace.settings.defaultIncludeReplies,
       defaultIncludeReposts: ctx.workspace.settings.defaultIncludeReposts,
+      syncMetadata: parsed.data.syncMetadata,
     });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

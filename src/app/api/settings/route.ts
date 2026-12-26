@@ -39,6 +39,7 @@ const Body = z
     includeReposts: z.boolean().optional(),
     outlierRules: OutlierRulesPatch.optional(),
     creatorTypes: z.array(z.string()).optional(),
+    demoMode: z.boolean().optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, {
@@ -84,6 +85,7 @@ export async function PATCH(request: Request) {
         includeReposts: parsed.data.includeReposts,
         outlierRules: parsed.data.outlierRules,
         creatorTypes: parsed.data.creatorTypes,
+        demoMode: parsed.data.demoMode,
       },
     });
     return NextResponse.json(result);

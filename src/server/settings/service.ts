@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
@@ -268,6 +268,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
 
   return {
     fetchedAt: now.toISOString(),
+    instanceDemoMode: isDemoMode(),
     user: input.user,
     workspace: {
       id: input.workspaceId,
@@ -336,6 +337,7 @@ export interface UpdateWorkspaceSettingsInput {
     includeReposts?: boolean;
     outlierRules?: unknown;
     creatorTypes?: unknown;
+    demoMode?: boolean;
   };
 }
 
@@ -415,6 +417,12 @@ export async function updateWorkspaceSettings(
   if (patch.creatorTypes !== undefined) {
     updates.creatorTypes = validateCreatorTypes(patch.creatorTypes);
   }
+  if (patch.demoMode !== undefined) {
+    if (typeof patch.demoMode !== "boolean") {
+      throw new SettingsValidationError("demoMode must be a boolean.");
+    }
+    updates.demoMode = patch.demoMode;
+  }
 
   const hasSettingsUpdate = Object.keys(updates).length > 0;
   if (!hasSettingsUpdate && nextWorkspaceName === undefined) {
@@ -435,6 +443,22 @@ export async function updateWorkspaceSettings(
         .update(workspaceSettings)
         .set(updates)
         .where(eq(workspaceSettings.workspaceId, workspaceId));
+    }
+    if (patch.demoMode !== undefined) {
+      await tx
+        .update(providerConnections)
+        .set({
+          status: patch.demoMode
+            ? sql`case when ${providerConnections.status} = 'invalid' then ${providerConnections.status} else 'demo' end`
+            : sql`case when ${providerConnections.status} = 'demo' then 'connected' else ${providerConnections.status} end`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(providerConnections.workspaceId, workspaceId),
+            eq(providerConnections.provider, "apify"),
+          ),
+        );
     }
   });
 

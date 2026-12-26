@@ -12,6 +12,8 @@ import {
   type DirectorySortKey,
 } from "@/lib/creators/directory";
 import { fmtDayTime, fmtInt, fmtNum, fmtRatio, typeTagClass } from "@/lib/creators/format";
+import { readMetadataState } from "@/lib/creators/metadata-state";
+import { getCreatorTrackingStatus } from "@/lib/creators/status";
 import type { TrackingStateLike } from "@/lib/creators/tracking";
 import type { CreatorsDirectoryData, DirectoryCreator } from "@/lib/creators/types";
 import { AddCreatorModal } from "./AddCreatorModal";
@@ -40,6 +42,76 @@ function pickTracking(value: unknown): Partial<TrackingStateLike> {
   if (typeof v.excludeFromFeed === "boolean") out.excludeFromFeed = v.excludeFromFeed;
   if (typeof v.baseline === "string") out.baseline = v.baseline;
   return out;
+}
+
+
+interface CreatorSyncPayload {
+  error?: string;
+  creator?: Record<string, unknown>;
+  account?: Record<string, unknown>;
+}
+
+function applyCreatorSyncPayload(
+  creator: DirectoryCreator,
+  payload: CreatorSyncPayload,
+  fallbackError?: string,
+): DirectoryCreator {
+  const nextCreator = payload.creator ?? {};
+  const nextAccount = payload.account ?? {};
+  const hasAccount = Boolean(payload.account);
+  const metadata = readMetadataState(
+    nextAccount.raw,
+    typeof nextAccount.platform === "string" ? nextAccount.platform : creator.platform,
+  );
+  const rawError =
+    metadata.error ??
+    (typeof payload.error === "string" && payload.error.trim() ? payload.error.trim() : null) ??
+    fallbackError ??
+    null;
+  const nextHandle =
+    typeof nextCreator.handle === "string" && nextCreator.handle.trim()
+      ? nextCreator.handle.trim()
+      : creator.handle;
+  const nextName =
+    typeof nextCreator.name === "string" && nextCreator.name.trim()
+      ? nextCreator.name.trim()
+      : creator.name;
+  const nextBio = typeof nextCreator.bio === "string" ? nextCreator.bio : creator.bio;
+  const nextAvatar =
+    typeof nextCreator.avatarUrl === "string" && nextCreator.avatarUrl.trim()
+      ? nextCreator.avatarUrl.trim()
+      : creator.avatarUrl;
+  const errorOnly = Boolean(rawError) && !(metadata.status === "synced" && hasAccount);
+  return {
+    ...creator,
+    name: nextName,
+    handle: nextHandle,
+    accountHandle: nextHandle,
+    bio: nextBio,
+    avatarUrl: nextAvatar,
+    followers:
+      typeof nextAccount.followers === "number" ? nextAccount.followers : creator.followers,
+    verified:
+      typeof nextAccount.verified === "boolean" ? nextAccount.verified : creator.verified,
+    profileUrl:
+      typeof nextAccount.profileUrl === "string" ? nextAccount.profileUrl : creator.profileUrl,
+    lastScrapedAt:
+      typeof nextAccount.lastScrapedAt === "string"
+        ? nextAccount.lastScrapedAt
+        : creator.lastScrapedAt,
+    metadataStatus: errorOnly ? "pending" : metadata.status,
+    metadataPending: errorOnly ? true : metadata.pending,
+    metadataError: errorOnly ? rawError : metadata.error,
+    metadataCheckedAt: metadata.checkedAt,
+  };
+}
+
+function statusToneClass(kind: string): string {
+  if (kind === "error") return "error";
+  if (kind === "paused") return "paused";
+  if (kind === "pending") return "pending";
+  if (kind === "syncing") return "syncing";
+  return "";
 }
 
 export function CreatorsDirectory({
@@ -73,6 +145,7 @@ export function CreatorsDirectory({
   const [addToListFor, setAddToListFor] = useState<DirectoryCreator | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyListId, setBusyListId] = useState<string | null>(null);
+  const [syncingIds, setSyncingIds] = useState<Set<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -229,6 +302,54 @@ export function CreatorsDirectory({
     }
   }
 
+  async function syncCreator(creator: DirectoryCreator) {
+    if (syncingIds.has(creator.id)) return;
+    setSyncingIds((prev) => new Set(prev).add(creator.id));
+    let applied = false;
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/sync`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as CreatorSyncPayload;
+      if (!res.ok) {
+        const message =
+          typeof data.error === "string" && data.error.trim()
+            ? data.error.trim()
+            : `Profile sync failed (${res.status}).`;
+        setCreators((prev) =>
+          prev.map((c) => (c.id === creator.id ? applyCreatorSyncPayload(c, data, message) : c)),
+        );
+        applied = true;
+        throw new Error(message);
+      }
+      setCreators((prev) =>
+        prev.map((c) => (c.id === creator.id ? applyCreatorSyncPayload(c, data) : c)),
+      );
+      applied = true;
+      setToast(`Profile synced for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message ? error.message : "Could not sync profile.";
+      if (!applied) {
+        setCreators((prev) =>
+          prev.map((c) =>
+            c.id === creator.id
+              ? { ...c, metadataStatus: "pending", metadataPending: true, metadataError: message }
+              : c,
+          ),
+        );
+      }
+      setToast(message);
+    } finally {
+      setSyncingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(creator.id);
+        return next;
+      });
+    }
+  }
+
   async function toggleListMembership(listId: string, next: boolean) {
     const creator = addToListFor;
     if (!creator) return;
@@ -368,14 +489,42 @@ export function CreatorsDirectory({
                     >
                       <span className="knob" />
                     </button>
-                    <span className={`track-state ${c.enabled ? "" : "paused"}`}>
-                      <span className="ts-dot" />
-                      {c.pending ? (c.enabled ? "Pending" : "Paused") : c.enabled ? "Tracking" : "Paused"}
-                    </span>
+                    {(() => {
+                      const status = getCreatorTrackingStatus({
+                        ...c,
+                        syncing: syncingIds.has(c.id),
+                      });
+                      return (
+                        <span
+                          className={`track-state ${statusToneClass(status.kind)}`}
+                          id={`creator-status-${c.handle}`}
+                          data-status-kind={status.kind}
+                          title={status.detail ?? status.label}
+                        >
+                          <span className="ts-dot" />
+                          <span className="ts-label">{status.label}</span>
+                        </span>
+                      );
+                    })()}
                   </div>
                 </td>
                 <td>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn xs"
+                      id={`sync-${c.handle}`}
+                      title="Refresh public profile details (free metadata sync, no scrape spend)"
+                      disabled={syncingIds.has(c.id)}
+                      aria-label={`Sync profile details for @${c.handle}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void syncCreator(c);
+                      }}
+                    >
+                      <CreatorIcon name="refresh" size={13} />
+                      {syncingIds.has(c.id) ? "Syncing…" : "Sync now"}
+                    </button>
                     <button
                       type="button"
                       className="btn xs"
@@ -480,11 +629,38 @@ export function CreatorsDirectory({
             >
               <span className="knob" />
             </button>
-            <span className={`track-state ${c.enabled ? "" : "paused"}`}>
-              <span className="ts-dot" />
-              {c.pending ? (c.enabled ? "Pending" : "Paused") : c.enabled ? "Tracking daily" : "Paused"}
-            </span>
+            {(() => {
+              const status = getCreatorTrackingStatus({
+                ...c,
+                syncing: syncingIds.has(c.id),
+              });
+              return (
+                <span
+                  className={`track-state ${statusToneClass(status.kind)}`}
+                  id={`creator-grid-status-${c.handle}`}
+                  data-status-kind={status.kind}
+                  title={status.detail ?? status.label}
+                >
+                  <span className="ts-dot" />
+                  <span className="ts-label">{status.label}</span>
+                </span>
+              );
+            })()}
             <div className="creator-actions">
+              <button
+                type="button"
+                className="btn xs"
+                id={`sync-grid-${c.handle}`}
+                title="Refresh public profile details (free metadata sync, no scrape spend)"
+                disabled={syncingIds.has(c.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void syncCreator(c);
+                }}
+              >
+                <CreatorIcon name="refresh" size={13} />
+                {syncingIds.has(c.id) ? "Syncing…" : "Sync now"}
+              </button>
               <button
                 type="button"
                 className="btn xs"

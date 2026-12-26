@@ -23,6 +23,7 @@ export const createCreatorSchema = z.object({
   includeReposts: z.boolean().optional(),
   excludeFromFeed: z.boolean().optional(),
   baseline: z.string().max(40).optional(),
+  syncMetadata: z.boolean().optional(),
 });
 
 export const updateCreatorSchema = z.object({

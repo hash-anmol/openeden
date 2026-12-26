@@ -29,6 +29,7 @@ export function AddCreatorModal({
   const [name, setName] = useState("");
   const [type, setType] = useState(types[0]);
   const [track, setTrack] = useState(true);
+  const [syncMetadata, setSyncMetadata] = useState(true);
   const [includeReplies, setIncludeReplies] = useState(defaults.includeReplies);
   const [includeReposts, setIncludeReposts] = useState(defaults.includeReposts);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +67,7 @@ export function AddCreatorModal({
           track,
           includeReplies,
           includeReposts,
+          syncMetadata,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -244,6 +246,24 @@ export function AddCreatorModal({
                   aria-pressed={track}
                   aria-label="Track daily"
                   onClick={() => setTrack((v) => !v)}
+                >
+                  <span className="knob" />
+                </button>
+              </div>
+              <div className="inline-toggle-row">
+                <span style={{ fontSize: 14, color: "#d9dce2" }}>
+                  Fetch latest profile details now
+                  <span style={{ display: "block", fontSize: 12, color: "#7f848e" }}>
+                    Free public metadata lookup (avatar, name, bio). Does not run a paid scrape.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`toggle sm ${syncMetadata ? "on" : ""}`}
+                  id="add-sync-metadata"
+                  aria-pressed={syncMetadata}
+                  aria-label="Fetch latest profile details now"
+                  onClick={() => setSyncMetadata((v) => !v)}
                 >
                   <span className="knob" />
                 </button>

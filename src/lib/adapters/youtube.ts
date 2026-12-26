@@ -16,6 +16,41 @@ import {
 } from "./common";
 import type { AdapterContext, NormalizedDatasetItem, PlatformAdapter } from "./types";
 
+import type { NormalizedMedia } from "./types";
+
+function isYouTubePageUrl(value: string): boolean {
+  if (/youtube\.com\/watch\?v=|youtu\.be\//i.test(value)) return true;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    const path = url.pathname.toLowerCase();
+    if (host === "youtu.be" || host.endsWith(".youtu.be")) return true;
+    if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+      return (
+        path === "/watch" ||
+        path.startsWith("/shorts") ||
+        path.startsWith("/live") ||
+        path.startsWith("/embed") ||
+        path.startsWith("/playlist") ||
+        path.startsWith("/results")
+      );
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+/** Reject page URLs (watch?v=, youtu.be/…) so they are never used as an <img src>. */
+export function sanitizeYouTubeImageUrl(value: string | null | undefined): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("data:image/")) return raw;
+  if (isYouTubePageUrl(raw)) return null;
+  if (!/^https?:\/\//i.test(raw)) return null;
+  return raw;
+}
+
 const metadata = PLATFORMS.youtube;
 const ACTOR_PRIMARY = metadata.actor;
 const ACTOR_FALLBACK = metadata.fallback;
@@ -137,7 +172,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     /#shorts\b/i.test(title);
   const kind = isShort ? "reel" : normalizeKind(raw, "youtube");
 
-  const thumbnailUrl = firstString(
+  const rawThumbnailUrl = firstString(
     raw.thumbnailUrl,
     raw.thumbnail_url,
     raw.thumbnail,
@@ -147,21 +182,23 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     pick(raw, "thumbnails.0.url"),
     pick(raw, "thumbnail.url"),
   );
-  const mediaSrc = thumbnailUrl ?? url;
-  const media = {
-    type: "video" as const,
-    src: mediaSrc,
-    url,
-    thumbnailUrl: thumbnailUrl ?? null,
-    items: [
-      {
+  const thumbnailUrl = sanitizeYouTubeImageUrl(rawThumbnailUrl);
+  const media: NormalizedMedia | undefined = thumbnailUrl
+    ? {
         type: "video" as const,
-        src: mediaSrc,
+        src: thumbnailUrl,
         url,
-        ...(thumbnailUrl ? { thumbnailUrl } : {}),
-      },
-    ],
-  };
+        thumbnailUrl,
+        items: [
+          {
+            type: "video" as const,
+            src: thumbnailUrl,
+            url,
+            thumbnailUrl,
+          },
+        ],
+      }
+    : undefined;
 
   const latest = rec(raw.latestMetadata) ?? rec(raw.latest_metadata) ?? {};
   const metrics = emptyMetrics();
@@ -198,7 +235,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   );
   if (!hasAnyMetric(metrics)) warnings.push(`YouTube item ${id} has no engagement metrics`);
 
-  const avatarUrl = firstString(
+  const rawAvatarUrl = firstString(
     raw.channelAvatar,
     raw.channelAvatarUrl,
     raw.channel_avatar,
@@ -214,6 +251,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     about.thumbnail,
     pickValue(about, ["avatar.url"]),
   );
+  const avatarUrl = sanitizeYouTubeImageUrl(rawAvatarUrl);
   const followers = firstCount(
     raw.numberOfSubscribers,
     raw.number_of_subscribers,

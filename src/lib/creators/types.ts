@@ -35,6 +35,12 @@ export interface DirectoryCreator extends TrackingState {
   location: string | null;
   joined: string | null;
   pending: boolean;
+  nextRunAt?: string | null;
+  lastError?: string | null;
+  metadataStatus?: "synced" | "pending" | "none";
+  metadataPending?: boolean;
+  metadataError?: string | null;
+  metadataCheckedAt?: string | null;
 }
 
 export interface DirectoryStats {
@@ -107,6 +113,12 @@ export interface ProfileAccount extends TrackingState {
   postsCount: number;
   lastScrapedAt: string | null;
   pending: boolean;
+  nextRunAt?: string | null;
+  lastError?: string | null;
+  metadataStatus?: "synced" | "pending" | "none";
+  metadataPending?: boolean;
+  metadataError?: string | null;
+  metadataCheckedAt?: string | null;
 }
 
 export interface ProfileStats {
