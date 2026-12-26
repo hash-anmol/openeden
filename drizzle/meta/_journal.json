@@ -36,6 +36,13 @@
       "when": 1798315164029,
       "tag": "0006_luk63_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798500000000,
+      "tag": "0008_luk69_agent_connections",
+      "breakpoints": true
     }
   ]
 }

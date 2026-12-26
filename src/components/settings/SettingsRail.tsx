@@ -113,6 +113,22 @@ export function SettingsRail({ snapshot }: { snapshot: SettingsSnapshot }) {
         </Link>
       </div>
 
+      <div className="rail-card" id="rail-agents">
+        <div className="rail-title">Agents</div>
+        <div className="rail-note" style={{ borderTop: "none", paddingTop: 0, marginTop: 0 }}>
+          Connect Cora or custom OpenBot agents with encrypted signing secrets, OpenAI-compatible
+          endpoints, and a copy-MCP fallback. Send posts, creators and lists straight to an agent.
+        </div>
+        <Link
+          href="#set-agents"
+          className="btn sm dark"
+          id="rail-open-agents"
+          style={{ width: "100%", marginTop: 10 }}
+        >
+          <SettingsIcon name="zap" size={14} /> Open Agents
+        </Link>
+      </div>
+
       <div className="rail-card" id="rail-deploy">
         <div className="rail-title">Self-hosting</div>
         <div className="run-row">

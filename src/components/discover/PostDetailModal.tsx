@@ -14,6 +14,8 @@ import { platformDisplayName } from "@/lib/adapters/registry";
 import { PostText } from "@/components/discover/PostCard";
 import { MediaBlock } from "@/components/discover/MediaBlock";
 import { SavePicker } from "@/components/discover/SavePicker";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { postAgentContext } from "@/lib/agents/context";
 import {
   BrandIcon,
   DIcon,
@@ -321,14 +323,21 @@ export function PostDetailModal({
                 <Link href={creatorHref} className="btn" id="pd-open-creator">
                   <DIcon name="user" size={16} /> Open creator
                 </Link>
-                <button
-                  type="button"
-                  className="btn disabled"
-                  disabled
-                  title="Draft generation comes later"
-                >
-                  <DIcon name="sparkle" size={15} /> Generate draft · soon
-                </button>
+                <AgentSendButton
+                  id="pd-send-agent"
+                  className="btn"
+                  context={postAgentContext({
+                    postId: detail.id,
+                    postUrl: detail.url,
+                    platform: detail.platform,
+                    kind: detail.kind,
+                    mediaKind: detail.media?.type ?? null,
+                    creatorHandle: creator.handle,
+                    creatorName: creator.name,
+                    title: detail.text.slice(0, 80),
+                    excerpt: detail.text,
+                  })}
+                />
               </div>
 
               {showPicker ? (

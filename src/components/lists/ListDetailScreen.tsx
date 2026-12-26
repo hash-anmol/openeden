@@ -17,6 +17,8 @@ import type {
 } from "@/server/lists/types";
 import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { listAgentContext } from "@/lib/agents/context";
 import {
   fmtDate,
   fmtInt,
@@ -634,6 +636,14 @@ export function ListDetailScreen({
           </p>
         </div>
         <div className="page-head-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <AgentSendButton
+            id="list-send-agent"
+            className="btn"
+            context={listAgentContext({
+              listId: list.id,
+              listName: list.name,
+            })}
+          />
           {list.kind === "creators" ? (
             <button
               className="btn"

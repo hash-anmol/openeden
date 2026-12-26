@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   jsonb,
   pgTable,
@@ -80,6 +81,41 @@ export const agentMessages = pgTable(
   (t) => [
     uniqueIndex("agent_messages_delivery_id_unique").on(t.deliveryId),
     index("agent_messages_thread_created_idx").on(t.threadId, t.createdAt),
+  ],
+);
+
+export const agentConnections = pgTable(
+  "agent_connections",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    provider: text("provider").notNull().default("openbot_webhook"),
+    endpointUrl: text("endpoint_url"),
+    secretCiphertext: text("secret_ciphertext"),
+    secretLast4: text("secret_last4"),
+    model: text("model"),
+    systemPrompt: text("system_prompt").notNull().default(""),
+    avatarColor: text("avatar_color").notNull().default("#8bb6ee"),
+    avatarEmoji: text("avatar_emoji").notNull().default("🤖"),
+    quickActions: jsonb("quick_actions")
+      .$type<Array<{ key: string; label: string; prompt?: string }>>()
+      .notNull()
+      .default([]),
+    isDefault: boolean("is_default").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    lastPingAt: timestamp("last_ping_at", { withTimezone: true }),
+    lastPingStatus: text("last_ping_status"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("agent_connections_workspace_slug_unique").on(t.workspaceId, t.slug),
+    index("agent_connections_workspace_idx").on(t.workspaceId),
+    index("agent_connections_workspace_default_idx").on(t.workspaceId, t.isDefault),
   ],
 );
 

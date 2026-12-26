@@ -13,6 +13,7 @@ import type {
 } from "@/server/settings/types";
 import { DEFAULT_OUTLIER_RULES } from "@/server/settings/rules";
 import { AccountCard } from "./AccountCard";
+import { AgentsCard } from "./AgentsCard";
 import { ApiMcpCard } from "./ApiMcpCard";
 import { ApifyCard } from "./ApifyCard";
 import { LibraryCard } from "./LibraryCard";
@@ -283,6 +284,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
             notify={notify}
           />
           <ApiMcpCard notify={notify} />
+          <AgentsCard notify={notify} />
 
           <div className="save-bar" id="settings-save-bar">
             <span className="sb-text">

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Icon } from "@/components/ui";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
+import { AgentsProvider, useAgents } from "@/components/agents/AgentsProvider";
+import { AgentChatDrawer } from "@/components/agents/AgentChatDrawer";
 
 const NAV = [
   { href: "/discover", label: "Discover", icon: "compass" },
@@ -20,6 +22,31 @@ export interface AppShellProps {
   demoMode: boolean;
   counts: { posts: number; creators: number; lists: number };
   children: React.ReactNode;
+}
+
+function AgentTopBarButton() {
+  const { openDrawer, activeCount, unreadCount, defaultAgent, drawerOpen } = useAgents();
+  const badge = activeCount > 0 ? activeCount : unreadCount;
+  const title = `Agent chat · ${activeCount} active · ${unreadCount} unread${
+    defaultAgent ? ` · default: ${defaultAgent.name}` : ""
+  }`;
+  return (
+    <button
+      type="button"
+      className={`agent-top-btn ${drawerOpen ? "active" : ""}`.trim()}
+      id="agent-drawer-toggle"
+      title={title}
+      aria-label={title}
+      aria-expanded={drawerOpen}
+      onClick={() => openDrawer()}
+    >
+      <Icon name="sparkle" size={14} />
+      <span>Agent</span>
+      {badge > 0 ? (
+        <span className={`agent-top-badge ${activeCount > 0 ? "active" : ""}`.trim()}>{badge}</span>
+      ) : null}
+    </button>
+  );
 }
 
 export function AppShell({
@@ -48,8 +75,9 @@ export function AppShell({
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="Primary navigation">
+    <AgentsProvider>
+      <div className="app-shell">
+        <aside className="sidebar" aria-label="Primary navigation">
         <div className="sb-top">
           <Link href="/discover" className="sb-brand">
             <span className="sb-brand-mark"><Icon name="sparkle" size={16} /></span>
@@ -96,6 +124,7 @@ export function AppShell({
               <span className="top-tab active">{active.label}</span>
             </div>
             <div className="tabs-right">
+              <AgentTopBarButton />
               {demoMode ? <span className="demo-pill"><span className="dot" /> Demo mode</span> : null}
               <span className="user-avatar" title={`${userName} · ${userEmail}`}>
                 {(userName || "A").slice(0, 2).toUpperCase()}
@@ -106,6 +135,8 @@ export function AppShell({
         <DemoModeBanner demoMode={demoMode} />
         <main className="page">{children}</main>
       </div>
-    </div>
+      </div>
+      <AgentChatDrawer />
+    </AgentsProvider>
   );
 }
