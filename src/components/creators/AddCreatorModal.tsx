@@ -5,6 +5,8 @@ import { useState, type FormEvent } from "react";
 import { BrandIcon, CreatorIcon } from "./icons";
 import { PLATFORMS, PLATFORM_ORDER, type Platform } from "@/lib/adapters/registry";
 import { normalizeCreatorHandle } from "@/lib/creators/handle";
+import type { TagSelection, TagSummary } from "@/lib/tags";
+import { TagPicker, tagsPayloadFromSelections } from "@/components/tags/TagPicker";
 
 function looksLikeProfileUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -13,23 +15,23 @@ function looksLikeProfileUrl(value: string): boolean {
 }
 
 export function AddCreatorModal({
-  creatorTypes,
+  creatorTypes: _legacyCreatorTypes,
+  tagOptions,
   defaults,
   onClose,
   onCreated,
 }: {
-  creatorTypes: string[];
+  creatorTypes?: string[];
+  tagOptions?: TagSummary[];
   defaults: { includeReplies: boolean; includeReposts: boolean };
   onClose: () => void;
   onCreated: (handle: string) => void;
 }) {
-  const types = creatorTypes.length
-    ? creatorTypes
-    : ["GTM Engineer", "Founder", "Content & Creative", "AI & Automation"];
+  void _legacyCreatorTypes;
   const [platform, setPlatform] = useState<Platform>("x");
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
-  const [type, setType] = useState(types[0]);
+  const [tagSelections, setTagSelections] = useState<TagSelection[]>([]);
   const [track, setTrack] = useState(true);
   const [includeReplies, setIncludeReplies] = useState(defaults.includeReplies);
   const [includeReposts, setIncludeReposts] = useState(defaults.includeReposts);
@@ -63,7 +65,7 @@ export function AddCreatorModal({
           platform,
           ...target,
           name: name.trim() || undefined,
-          type,
+          type: "",
           track,
           includeReplies,
           includeReposts,
@@ -80,7 +82,16 @@ export function AddCreatorModal({
         setSaving(false);
         return;
       }
-      onCreated(data.creator?.handle ?? parsed.handle);
+      const createdHandle = data.creator?.handle ?? parsed.handle;
+      if (tagSelections.length > 0) {
+        const payload = tagsPayloadFromSelections(tagSelections);
+        await fetch(`/api/creators/${encodeURIComponent(createdHandle)}/tags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+      }
+      onCreated(createdHandle);
     } catch {
       setError("Could not reach the server. Try again.");
       setSaving(false);
@@ -167,19 +178,17 @@ export function AddCreatorModal({
             </div>
 
             <div className="field-block">
-              <label>Creator type</label>
-              <div className="choice-row" id="add-type-row">
-                {types.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`choice-btn ${type === t ? "active" : ""}`}
-                    aria-pressed={type === t}
-                    onClick={() => setType(t)}
-                  >
-                    {t}
-                  </button>
-                ))}
+              <label htmlFor="add-tags">Tags (optional)</label>
+              <TagPicker
+                id="add-tags"
+                value={tagSelections}
+                onChange={setTagSelections}
+                options={tagOptions}
+                placeholder="Type a tag and press Enter to create…"
+                ariaLabel="Creator tags"
+              />
+              <div className="help-line">
+                Pick as many as you like, or leave empty. New tags are created with a color automatically.
               </div>
             </div>
 

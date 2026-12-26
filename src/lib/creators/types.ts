@@ -1,4 +1,5 @@
 import type { Platform } from "@/lib/adapters/registry";
+import type { TagSummary, TagView } from "@/lib/tags";
 
 export type CreatorPlatform = Platform;
 
@@ -35,6 +36,7 @@ export interface DirectoryCreator extends TrackingState {
   location: string | null;
   joined: string | null;
   pending: boolean;
+  tags: TagSummary[];
 }
 
 export interface DirectoryStats {
@@ -81,6 +83,7 @@ export interface ProfilePost {
   multiple: number | null;
   percentile: number | null;
   metric: string | null;
+  tags: TagSummary[];
 }
 
 export interface ProfileCreator {
@@ -91,6 +94,7 @@ export interface ProfileCreator {
   type: string;
   avatarUrl: string | null;
   origin: string;
+  tags: TagSummary[];
 }
 
 export interface ProfileAccount extends TrackingState {
@@ -140,4 +144,5 @@ export interface CreatorsDirectoryData {
   memberships: Record<string, string[]>;
   breakoutX: number;
   defaults: { includeReplies: boolean; includeReposts: boolean };
+  tags: TagView[];
 }

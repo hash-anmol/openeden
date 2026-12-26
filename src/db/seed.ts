@@ -7,12 +7,14 @@ import { env } from "@/lib/env";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import { DEFAULT_LIBRARY_CREATORS, PLATFORMS } from "@/lib/adapters/registry";
 import { sha256Hex } from "@/lib/crypto";
+import { deterministicTagColor, normalizeTagSlug } from "@/lib/tags";
 import {
   DEFAULT_CREATOR_TYPES,
   DEFAULT_OUTLIER_RULES,
   accounts,
   changeLog,
   creatorPlatformAccounts,
+  creatorTags,
   creators,
   instanceSettings,
   libraryCreators,
@@ -24,6 +26,7 @@ import {
   providerConnections,
   savedPosts,
   scrapeRuns,
+  tags,
   trackingConfigs,
   usageEvents,
   users,
@@ -159,6 +162,7 @@ export async function seed(root = process.cwd()) {
     await tx.execute(sql`
       truncate table
         post_scores, creator_baselines, post_metrics, saved_posts, list_posts, list_creators,
+        post_tags, creator_tags, tags,
         lists, topics, post_topics, usage_events, scrape_runs, scrape_jobs, tracking_configs,
         provider_connections, library_contributions, library_sync_state, change_log,
         library_creators, ingest_instances, posts, creator_platform_accounts, creators,
@@ -250,6 +254,33 @@ export async function seed(root = process.cwd()) {
         };
       }),
     );
+
+    const seedTagTypes = [...new Set(data.creators.map((c) => c.type).filter(Boolean))];
+    const seedTagRows = seedTagTypes.map((type) => {
+      const slug = normalizeTagSlug(type);
+      return {
+        id: `tag-seed-${slug}`,
+        workspaceId: WORKSPACE_ID,
+        name: type,
+        slug,
+        color: deterministicTagColor(slug),
+        source: "user",
+      };
+    });
+    if (seedTagRows.length) {
+      await tx.insert(tags).values(seedTagRows).onConflictDoNothing();
+      const tagIdBySlug = new Map(seedTagRows.map((row) => [row.slug, row.id]));
+      const creatorTagRows = data.creators
+        .map((c) => {
+          const slug = normalizeTagSlug(c.type);
+          const tagId = tagIdBySlug.get(slug);
+          return tagId ? { creatorId: `cr-${c.handle}`, tagId } : null;
+        })
+        .filter((row): row is { creatorId: string; tagId: string } => Boolean(row));
+      if (creatorTagRows.length) {
+        await tx.insert(creatorTags).values(creatorTagRows).onConflictDoNothing();
+      }
+    }
 
     await tx.insert(creatorPlatformAccounts).values(
       data.creators.map((c) => {

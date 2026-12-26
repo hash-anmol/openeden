@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { getActiveContext } from "@/server/auth/helpers";
 import {
   resolveCreatorByHandle,
@@ -12,6 +12,7 @@ import {
   zodErrorResponse,
 } from "@/server/creators/http";
 import { updateCreatorSchema } from "@/server/creators/validation";
+import { loadCreatorTags } from "@/server/tags/load";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ interface RouteContext {
   params: Promise<{ handle: string }>;
 }
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export async function GET(_request: Request, { params }: RouteContext) {
   const ctx = await getActiveContext();
   if (!ctx) return unauthorizedResponse();
   try {
@@ -28,8 +29,10 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     if (!resolved) {
       return NextResponse.json({ error: `Creator @${handle} was not found.`, code: "NOT_FOUND" }, { status: 404 });
     }
+    const tags = await loadCreatorTags(ctx.workspace.id, resolved.creator.id);
     return NextResponse.json({
-      creator: resolved.creator,
+      creator: { ...resolved.creator, tags },
+      tags,
       account: resolved.account,
       accounts: resolved.accounts,
     });
@@ -38,7 +41,7 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
   }
 }
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
+export async function PATCH(request: Request, { params }: RouteContext) {
   const ctx = await getActiveContext();
   if (!ctx) return unauthorizedResponse();
 

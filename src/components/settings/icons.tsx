@@ -121,6 +121,12 @@ const STROKE_PATHS: Record<string, ReactNode> = {
       <circle cx="15" cy="18" r="2" />
     </>
   ),
+  tag: (
+    <>
+      <path d="M20.6 13.4L11.4 4.2A2 2 0 0 0 10 3.6H4.8a1.2 1.2 0 0 0-1.2 1.2V10a2 2 0 0 0 .6 1.4l9.2 9.2a2 2 0 0 0 2.8 0l4.4-4.4a2 2 0 0 0 0-2.8z" />
+      <circle cx="7.5" cy="7.5" r="1.2" />
+    </>
+  ),
   spinner: <path d="M21 12a9 9 0 1 1-6.2-8.56" />,
   eye: (
     <>

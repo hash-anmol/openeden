@@ -17,6 +17,9 @@ import {
   type SearchParamsRecord,
 } from "@/lib/discover/filters";
 import { mediaSummary, snapshotDateLabel } from "@/lib/discover/format";
+import { resolveTagTokens, type TagMatchMode } from "@/lib/tags";
+import { listTags } from "@/server/tags/service";
+import { loadTagsForCreators, loadTagsForPosts } from "@/server/tags/load";
 import { DEFAULT_RULES, type OutlierRules } from "@/lib/scoring";
 
 const BASE_FROM = `
@@ -202,6 +205,7 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
     percentile: toNumber(row.percentile),
     eligible: Boolean(row.eligible),
     saved: savedSet.has(row.id),
+    tags: [],
     creator: {
       id: row.creator_id ?? null,
       name: row.creator_name || row.creator_handle || "Unknown creator",
@@ -211,6 +215,7 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
       followers: toInt(row.followers) ?? 0,
       verified: Boolean(row.verified),
       medianViews: toInt(row.account_median_views),
+      tags: [],
     },
   };
 }
@@ -238,14 +243,57 @@ function mapDetailRow(row: DetailRow, savedSet: Set<string>): DiscoverPostDetail
   };
 }
 
+interface DiscoverTagFilter {
+  ids: string[];
+  missing: boolean;
+  mode: TagMatchMode;
+}
+
+function tagFilterCondition(
+  bag: ParamBag,
+  workspaceId: string,
+  tagFilter: DiscoverTagFilter | null | undefined,
+): string | null {
+  if (!tagFilter) return null;
+  if (tagFilter.mode === "all") {
+    if (tagFilter.missing || tagFilter.ids.length === 0) return "false";
+    const wsParam = bag.add(workspaceId);
+    const idsParam = bag.add(tagFilter.ids);
+    const countParam = bag.add(tagFilter.ids.length);
+    return `p.id IN (
+      SELECT pt.post_id
+        FROM post_tags pt
+        JOIN tags t ON t.id = pt.tag_id
+       WHERE t.workspace_id = ${wsParam}
+         AND t.id = ANY(${idsParam}::text[])
+       GROUP BY pt.post_id
+      HAVING count(DISTINCT pt.tag_id) = ${countParam}
+    )`;
+  }
+  if (tagFilter.ids.length === 0) return "false";
+  const wsParam = bag.add(workspaceId);
+  const idsParam = bag.add(tagFilter.ids);
+  return `EXISTS (
+    SELECT 1
+      FROM post_tags pt
+      JOIN tags t ON t.id = pt.tag_id
+     WHERE pt.post_id = p.id
+       AND t.workspace_id = ${wsParam}
+       AND t.id = ANY(${idsParam}::text[])
+  )`;
+}
+
 function buildFilterConditions(
   bag: ParamBag,
   workspaceId: string,
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): string[] {
   const conditions = baseConditions(bag, params, true);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
 
   for (const token of params.q.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
     const tokenParam = bag.add(token);
@@ -328,12 +376,16 @@ async function fetchSavedPostIds(workspaceId: string): Promise<string[]> {
 }
 
 async function fetchStats(
+  workspaceId: string,
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): Promise<StatsRow> {
   const bag = new ParamBag();
   const conditions = baseConditions(bag, params, true);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
   const breakout = bag.add(rules.breakoutX);
   const hiddenGem = bag.add(rules.hiddenGemX);
   const hiddenFollowers = bag.add(rules.hiddenFollowers);
@@ -382,13 +434,19 @@ async function fetchStats(
   );
 }
 
-async function fetchPlatformFacets(params: DiscoverParams): Promise<Record<DiscoverPlatform, number>> {
+async function fetchPlatformFacets(
+  workspaceId: string,
+  params: DiscoverParams,
+  tagFilter?: DiscoverTagFilter | null,
+): Promise<Record<DiscoverPlatform, number>> {
   const bag = new ParamBag();
   const conditions = ["p.kind <> 'repost'"];
   if (!params.includeReplies) conditions.push("p.kind <> 'reply'");
   conditions.push("COALESCE(a.exclude_from_feed, false) = false");
   const format = formatCondition(params.format);
   if (format) conditions.push(format);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
 
   const result = await pool.query<FacetRow>(
     `SELECT p.platform, count(*)::int AS n
@@ -417,9 +475,10 @@ async function fetchFilteredPosts(
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): Promise<{ rows: PostRow[] }> {
   const bag = new ParamBag();
-  const conditions = buildFilterConditions(bag, workspaceId, params, rules, asOf);
+  const conditions = buildFilterConditions(bag, workspaceId, params, rules, asOf, tagFilter);
   const limit = bag.add(params.limit + 1);
   const result = await pool.query<PostRow>(
     `SELECT ${POST_COLUMNS}, count(*) OVER() AS total_matches
@@ -463,12 +522,22 @@ export async function getDiscoverPageData(
   const params = parseDiscoverParams(searchParams);
   const rules: OutlierRules = resolveOutlierRules(settings?.outlierRules ?? DEFAULT_RULES);
   const asOf = opts?.asOf ?? new Date();
+  const allTags = await listTags(workspaceId);
+  const resolvedTokens = resolveTagTokens(allTags, params.tags);
+  const tagFilter: DiscoverTagFilter | null =
+    params.tags.length > 0
+      ? {
+          ids: resolvedTokens.ids,
+          missing: resolvedTokens.missing.length > 0,
+          mode: params.tagMode,
+        }
+      : null;
 
   const [savedPostIds, stats, platformFacets, filtered, detailRow] = await Promise.all([
     fetchSavedPostIds(workspaceId),
-    fetchStats(params, rules, asOf),
-    fetchPlatformFacets(params),
-    fetchFilteredPosts(workspaceId, params, rules, asOf),
+    fetchStats(workspaceId, params, rules, asOf, tagFilter),
+    fetchPlatformFacets(workspaceId, params, tagFilter),
+    fetchFilteredPosts(workspaceId, params, rules, asOf, tagFilter),
     params.post ? fetchPostDetail(params.post) : Promise.resolve(null),
   ]);
 
@@ -477,7 +546,26 @@ export async function getDiscoverPageData(
   const hasMore = rawRows.length > params.limit;
   const pageRows = hasMore ? rawRows.slice(0, params.limit) : rawRows;
   const total = rawRows.length > 0 ? Number(rawRows[0].total_matches ?? rawRows.length) : 0;
-  const posts = pageRows.map((row) => mapPostRow(row, savedSet));
+  const postIds = pageRows.map((row) => row.id);
+  if (detailRow && !postIds.includes(detailRow.id)) postIds.push(detailRow.id);
+  const creatorIds = pageRows
+    .map((row) => row.creator_id)
+    .concat(detailRow?.creator_id ? [detailRow.creator_id] : [])
+    .filter((id): id is string => Boolean(id));
+  const [postTagsMap, creatorTagsMap] = await Promise.all([
+    loadTagsForPosts(workspaceId, postIds),
+    loadTagsForCreators(workspaceId, creatorIds),
+  ]);
+  const attachTags = <T extends DiscoverPostView>(post: T): T => ({
+    ...post,
+    tags: postTagsMap.get(post.id) ?? [],
+    creator: {
+      ...post.creator,
+      tags: post.creator.id ? creatorTagsMap.get(post.creator.id) ?? [] : [],
+    },
+  });
+  const posts = pageRows.map((row) => attachTags(mapPostRow(row, savedSet)));
+  const mappedDetail = detailRow ? attachTags(mapDetailRow(detailRow, savedSet)) : null;
 
   const snapshotRaw = stats.snapshot_at;
   const snapshotISO =
@@ -514,8 +602,9 @@ export async function getDiscoverPageData(
     hasMore,
     counts,
     savedPostIds,
-    detail: detailRow ? mapDetailRow(detailRow, savedSet) : null,
+    detail: mappedDetail,
     meta,
+    tags: allTags,
   };
 }
 

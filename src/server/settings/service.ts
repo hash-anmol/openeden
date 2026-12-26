@@ -14,6 +14,7 @@ import {
 import { nextDailyRunAt } from "@/lib/scraping/time";
 import { budgetWindow } from "@/lib/scraping/budget-math";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
+import { listWorkspaceTagsWithUsage } from "@/server/tags/load";
 import {
   providerConnections,
   workspaceSettings,
@@ -183,6 +184,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     lastRunRes,
     usageRes,
     library,
+    tags,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -217,6 +219,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       [input.workspaceId, start.toISOString(), end.toISOString()],
     ),
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
+    listWorkspaceTagsWithUsage(input.workspaceId),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -277,6 +280,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       demoMode: settingsRow.demoMode,
     },
     settings: buildSettingsView(settingsRow, capUsd),
+    tags,
     platforms,
     connection: toPublicConnection(connectionRow),
     apify: { spendUsd, capUsd, percent },

@@ -1,5 +1,6 @@
 import type { Platform } from "@/lib/adapters/registry";
 import type { OutlierRules } from "@/lib/scoring";
+import type { TagView } from "@/lib/tags";
 
 export type ActorOverride = { actor?: string; enabled?: boolean };
 export type ActorOverrideMap = Record<string, ActorOverride>;
@@ -26,7 +27,6 @@ export interface SettingsDraft {
   includeReplies: boolean;
   includeReposts: boolean;
   outlierRules: OutlierRules;
-  creatorTypes: string[];
 }
 
 export interface SettingsPlatformView {
@@ -107,6 +107,7 @@ export interface SettingsSnapshot {
     demoMode: boolean;
   };
   settings: SettingsView;
+  tags: TagView[];
   platforms: SettingsPlatformView[];
   connection: PublicSettingsConnection;
   apify: {
