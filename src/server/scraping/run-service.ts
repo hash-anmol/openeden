@@ -9,11 +9,20 @@ import { ActiveRunError, BudgetCapError, NotFoundError, WorkspaceConcurrencyErro
 import { mapConnectionRow, mapRunRow } from "./mappers";
 import { mapSettingsRow } from "./settings";
 
+export interface CreateRunTarget {
+  type: "workspace" | "creator";
+  creatorId?: string;
+  handle?: string;
+  platform?: string;
+}
+
 export interface CreateRunInput {
   workspaceId: string;
   trigger: RunTrigger;
   requestedBy?: string;
   now?: Date;
+  target?: CreateRunTarget;
+  note?: string;
 }
 
 export interface ScrapeRunQueueMessage {
@@ -108,6 +117,11 @@ export async function createRunForWorkspace(
     }
     const connection = mapConnectionRow(connRes.rows[0]);
 
+    const configParams: unknown[] = [input.workspaceId];
+    const targetFilter =
+      input.target?.type === "creator" && input.target.creatorId
+        ? (configParams.push(input.target.creatorId), " and a.creator_id = $2")
+        : "";
     const configRes = await client.query(
       `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
               a.creator_id, a.handle as account_handle, a.followers, a.median_views,
@@ -116,8 +130,8 @@ export async function createRunForWorkspace(
          from tracking_configs tc
          left join creator_platform_accounts a on a.id = tc.account_id
          left join creators c on c.id = a.creator_id
-        where tc.workspace_id = $1`,
-      [input.workspaceId],
+        where tc.workspace_id = $1${targetFilter}`,
+      configParams,
     );
     const configs: PlanConfigInput[] = configRes.rows.map((row) => {
       const accountEnabled =
@@ -203,7 +217,12 @@ export async function createRunForWorkspace(
         input.workspaceId,
         connection.id,
         input.trigger,
-        JSON.stringify({ runId, trigger: input.trigger }),
+        JSON.stringify({
+          runId,
+          trigger: input.trigger,
+          ...(input.target ? { target: input.target } : {}),
+          ...(input.note ? { note: input.note } : {}),
+        }),
         `scrape-run:${runId}`,
         now.toISOString(),
       ],
@@ -227,8 +246,16 @@ export async function createRunForWorkspace(
         now.toISOString(),
       ],
     );
-    await client.query("commit");
     createdRun = mapRunRow(insertRes.rows[0]);
+    if (input.note) {
+      await client.query("update scrape_runs set note = $1 where id = $2 and workspace_id = $3", [
+        input.note,
+        runId,
+        input.workspaceId,
+      ]);
+      createdRun = { ...createdRun, note: input.note };
+    }
+    await client.query("commit");
   } catch (err) {
     await client.query("rollback").catch(() => undefined);
     throw err;
