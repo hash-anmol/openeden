@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
@@ -40,6 +40,7 @@ import {
   type ActorConfigPatchInput,
 } from "./rules";
 import type { OutlierRules } from "@/lib/scoring";
+import { getPublicYouTubeSettings } from "@/server/youtube/settings";
 import type {
   ApifyTestResponse,
   ActorOverrideMap,
@@ -183,6 +184,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     lastRunRes,
     usageRes,
     library,
+    youtube,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -217,6 +219,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       [input.workspaceId, start.toISOString(), end.toISOString()],
     ),
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
+    getPublicYouTubeSettings(input.workspaceId),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -268,6 +271,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
 
   return {
     fetchedAt: now.toISOString(),
+    instanceDemoMode: isDemoMode(),
     user: input.user,
     workspace: {
       id: input.workspaceId,
@@ -279,6 +283,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     settings: buildSettingsView(settingsRow, capUsd),
     platforms,
     connection: toPublicConnection(connectionRow),
+    youtube,
     apify: { spendUsd, capUsd, percent },
     library,
     stats: {
@@ -336,6 +341,7 @@ export interface UpdateWorkspaceSettingsInput {
     includeReposts?: boolean;
     outlierRules?: unknown;
     creatorTypes?: unknown;
+    demoMode?: boolean;
   };
 }
 
@@ -415,6 +421,12 @@ export async function updateWorkspaceSettings(
   if (patch.creatorTypes !== undefined) {
     updates.creatorTypes = validateCreatorTypes(patch.creatorTypes);
   }
+  if (patch.demoMode !== undefined) {
+    if (typeof patch.demoMode !== "boolean") {
+      throw new SettingsValidationError("demoMode must be a boolean.");
+    }
+    updates.demoMode = patch.demoMode;
+  }
 
   const hasSettingsUpdate = Object.keys(updates).length > 0;
   if (!hasSettingsUpdate && nextWorkspaceName === undefined) {
@@ -435,6 +447,22 @@ export async function updateWorkspaceSettings(
         .update(workspaceSettings)
         .set(updates)
         .where(eq(workspaceSettings.workspaceId, workspaceId));
+    }
+    if (patch.demoMode !== undefined) {
+      await tx
+        .update(providerConnections)
+        .set({
+          status: patch.demoMode
+            ? sql`case when ${providerConnections.status} = 'invalid' then ${providerConnections.status} else 'demo' end`
+            : sql`case when ${providerConnections.status} = 'demo' then 'connected' else ${providerConnections.status} end`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(providerConnections.workspaceId, workspaceId),
+            eq(providerConnections.provider, "apify"),
+          ),
+        );
     }
   });
 

@@ -17,6 +17,19 @@ import {
 import { getPlatformActor, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import { normalizeCreatorHandle, normalizePlatform, creatorProfileUrl } from "@/lib/creators/handle";
 import {
+  createMetadataState,
+  mergeMetadataState,
+  readMetadataState,
+  type MetadataState,
+} from "@/lib/creators/metadata-state";
+import {
+  fetchYouTubeChannelMetadata,
+  resolveYouTubeMetadataUrl,
+  type YouTubeChannelMetadata,
+  type YouTubeMetadataFetchResult,
+} from "@/lib/creators/youtube-metadata";
+import { nextDailyRunAt } from "@/lib/scraping/time";
+import {
   normalizeBaseline,
   normalizeFrequency,
   normalizeMaxPosts,
@@ -44,13 +57,20 @@ export class CreatorServiceError extends Error {
   status: number;
   code: string;
   existingHandle?: string;
+  details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, extra?: { existingHandle?: string }) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    extra?: { existingHandle?: string; details?: Record<string, unknown> },
+  ) {
     super(message);
     this.name = "CreatorServiceError";
     this.status = status;
     this.code = code;
     this.existingHandle = extra?.existingHandle;
+    this.details = extra?.details;
   }
 }
 
@@ -87,6 +107,9 @@ type DirectoryQueryRow = {
   excludeFromFeed: boolean;
   baseline: string;
   lastScrapedAt: Date | string | null;
+  raw: unknown;
+  nextRunAt: Date | string | null;
+  lastError: string | null;
   postsTracked: number;
   replies: number;
   breakouts: number;
@@ -136,6 +159,9 @@ export async function loadDirectoryCreators(
       a.exclude_from_feed as "excludeFromFeed",
       a.baseline as "baseline",
       a.last_scraped_at as "lastScrapedAt",
+      a.raw as "raw",
+      tc.next_run_at as "nextRunAt",
+      tc.last_error as "lastError",
       coalesce(pc.total, 0)::int as "postsTracked",
       coalesce(pc.replies, 0)::int as "replies",
       coalesce(bs.breakouts, 0)::int as "breakouts",
@@ -148,6 +174,13 @@ export async function loadDirectoryCreators(
       order by (cpa.platform = 'x') desc, cpa.enabled desc, cpa.created_at asc, cpa.id asc
       limit 1
     ) a on true
+    left join lateral (
+      select tc2.next_run_at, tc2.last_error
+      from tracking_configs tc2
+      where tc2.workspace_id = ${workspaceId} and tc2.account_id = a.id
+      order by tc2.created_at asc, tc2.id asc
+      limit 1
+    ) tc on true
     left join lateral (
       select
         count(*)::int as total,
@@ -176,13 +209,15 @@ export async function loadDirectoryCreators(
   return result.rows.map((row) => {
     const lastScrapedAt = toIso(row.lastScrapedAt);
     const postsTracked = Number(row.postsTracked ?? 0);
+    const platform = (normalizePlatform(row.platform) ?? "x") as Platform;
+    const metadata = readMetadataState(row.raw, platform);
     return {
       id: row.id,
       accountId: row.accountId,
       name: row.name,
       handle: row.handle,
       accountHandle: row.accountHandle,
-      platform: (normalizePlatform(row.platform) ?? "x") as Platform,
+      platform,
       bio: row.bio ?? "",
       avatarUrl: row.avatarUrl ?? null,
       type: row.type,
@@ -199,6 +234,12 @@ export async function loadDirectoryCreators(
       location: row.location ?? null,
       joined: row.joined ?? null,
       pending: lastScrapedAt === null && postsTracked === 0,
+      nextRunAt: toIso(row.nextRunAt),
+      lastError: row.lastError ?? null,
+      metadataStatus: metadata.status,
+      metadataPending: metadata.pending,
+      metadataError: metadata.error,
+      metadataCheckedAt: metadata.checkedAt,
       enabled: Boolean(row.enabled),
       frequency: row.frequency,
       maxPosts: Number(row.maxPosts ?? 200),
@@ -353,8 +394,10 @@ export async function resolveCreatorByHandle(rawHandle: string): Promise<Resolve
 function mapProfileAccount(
   account: typeof creatorPlatformAccounts.$inferSelect,
   pending: boolean,
+  tracking?: { nextRunAt: Date | null; lastError: string | null } | null,
 ): ProfileAccount {
   const platform = (normalizePlatform(account.platform) ?? "x") as Platform;
+  const metadata = readMetadataState(account.raw, platform);
   return {
     id: account.id,
     platform,
@@ -369,6 +412,12 @@ function mapProfileAccount(
     postsCount: Number(account.postsCount ?? 0),
     lastScrapedAt: toIso(account.lastScrapedAt),
     pending,
+    nextRunAt: tracking?.nextRunAt ? toIso(tracking.nextRunAt) : null,
+    lastError: tracking?.lastError ?? null,
+    metadataStatus: metadata.status,
+    metadataPending: metadata.pending,
+    metadataError: metadata.error,
+    metadataCheckedAt: metadata.checkedAt,
     enabled: account.enabled,
     frequency: account.frequency,
     maxPosts: Number(account.maxPosts ?? 200),
@@ -503,12 +552,29 @@ export async function getCreatorProfile(
     .from(scrapeRuns)
     .where(eq(scrapeRuns.workspaceId, workspaceId));
 
+  const trackingRows = await db
+    .select({
+      accountId: trackingConfigs.accountId,
+      nextRunAt: trackingConfigs.nextRunAt,
+      lastError: trackingConfigs.lastError,
+    })
+    .from(trackingConfigs)
+    .where(eq(trackingConfigs.workspaceId, workspaceId));
+  const trackingByAccount = new Map(
+    trackingRows
+      .filter((row) => Boolean(row.accountId))
+      .map((row) => [
+        String(row.accountId),
+        { nextRunAt: row.nextRunAt ?? null, lastError: row.lastError ?? null },
+      ]),
+  );
+
   const asOf = toIso(latestRun?.startedAt) ?? lastScrapedAt;
 
   return {
     creator: mapProfileCreator(creator),
-    account: mapProfileAccount(account, pending),
-    accounts: accounts.map((a) => mapProfileAccount(a, pending)),
+    account: mapProfileAccount(account, pending, trackingByAccount.get(account.id)),
+    accounts: accounts.map((a) => mapProfileAccount(a, pending, trackingByAccount.get(a.id))),
     posts: postDtos,
     lists: profileLists,
     stats,
@@ -593,6 +659,8 @@ export interface CreateCreatorParams {
   creatorTypes?: string[] | null;
   defaultIncludeReplies?: boolean | null;
   defaultIncludeReposts?: boolean | null;
+  syncMetadata?: boolean | null;
+  metadataFetcher?: (url: string) => Promise<YouTubeMetadataFetchResult>;
 }
 
 export interface CreatorWriteResult {
@@ -667,7 +735,110 @@ export async function createCreatorForWorkspace(
   const includeReposts =
     params.includeReposts ?? params.defaultIncludeReposts ?? settings?.defaultIncludeReposts ?? false;
   const excludeFromFeed = params.excludeFromFeed ?? false;
-  const displayName = (params.name ?? "").trim().slice(0, 120) || parsed.handle;
+
+  const earlyDuplicate = await findDuplicateCreator(platform, parsed.handleKey);
+  if (earlyDuplicate) throw duplicateError(parsed.handle, earlyDuplicate);
+
+  const now = new Date();
+  const checkedAt = now.toISOString();
+  let youTubeMetadata: YouTubeChannelMetadata | null = null;
+  let metadataState: MetadataState | null = null;
+
+  if (platform === "youtube") {
+    const shouldFetch = params.syncMetadata ?? true;
+    if (!shouldFetch) {
+      metadataState = createMetadataState({ status: "pending", checkedAt, retryable: true });
+    } else {
+      const target =
+        resolveYouTubeMetadataUrl(rawInput) ?? resolveYouTubeMetadataUrl(parsed.profileUrl);
+      if (!target) {
+        metadataState = createMetadataState({
+          status: "pending",
+          error: "Could not determine a YouTube channel page URL.",
+          code: "INVALID_URL",
+          checkedAt,
+          retryable: true,
+        });
+      } else {
+        try {
+          const fetched = params.metadataFetcher
+            ? await params.metadataFetcher(target)
+            : await fetchYouTubeChannelMetadata(target, {
+                fallbackHandle: parsed.handle,
+                requestedUrl: target,
+              });
+          if (fetched.ok) {
+            youTubeMetadata = fetched.metadata;
+            metadataState = createMetadataState({
+              status: "synced",
+              checkedAt,
+              handle: fetched.metadata.handle,
+              channelId: fetched.metadata.channelId,
+              retryable: false,
+            });
+          } else {
+            metadataState = createMetadataState({
+              status: "pending",
+              error: fetched.error,
+              code: fetched.code,
+              checkedAt,
+              retryable: fetched.retryable,
+            });
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Profile metadata lookup failed.";
+          metadataState = createMetadataState({
+            status: "pending",
+            error: `Profile metadata lookup failed: ${message}`,
+            code: "UNKNOWN",
+            checkedAt,
+            retryable: true,
+          });
+        }
+      }
+    }
+  }
+
+  let resolvedHandle = parsed.handle;
+  let resolvedProfileUrl =
+    platform === "youtube"
+      ? resolveYouTubeMetadataUrl(rawInput) ?? parsed.profileUrl
+      : parsed.profileUrl;
+  if (platform === "youtube" && youTubeMetadata) {
+    const canonical = youTubeMetadata.handle
+      ? normalizeCreatorHandle("youtube", youTubeMetadata.handle)
+      : null;
+    if (canonical?.ok) {
+      if (canonical.handle !== parsed.handle) {
+        const dup = await findDuplicateCreator("youtube", canonical.handleKey);
+        if (dup) throw duplicateError(canonical.handle, dup);
+      }
+      resolvedHandle = canonical.handle;
+    }
+    if (youTubeMetadata.canonicalUrl) {
+      resolvedProfileUrl = youTubeMetadata.canonicalUrl;
+    } else if (canonical?.ok) {
+      resolvedProfileUrl = creatorProfileUrl("youtube", canonical.handle);
+    }
+  }
+
+  const explicitName = (params.name ?? "").trim().slice(0, 120);
+  const metadataName = (youTubeMetadata?.name ?? "").trim().slice(0, 120);
+  const displayName = explicitName || metadataName || resolvedHandle;
+  const bio = (youTubeMetadata?.bio ?? "").trim();
+  const avatarUrl = youTubeMetadata?.avatarUrl ?? null;
+  const platformUserId = youTubeMetadata?.channelId ?? resolvedHandle;
+  const followers = youTubeMetadata?.subscriberCount ?? 0;
+  const verified = youTubeMetadata?.verified ?? false;
+  const raw =
+    platform === "youtube" && metadataState
+      ? mergeMetadataState(null, metadataState)
+      : null;
+  const nextRunAt = nextDailyRunAt(
+    settings?.dailyTime ?? "06:00",
+    settings?.timezone ?? "UTC",
+    now,
+  );
 
   const [connection] = await db
     .select({ id: providerConnections.id, actorConfig: providerConnections.actorConfig })
@@ -679,10 +850,9 @@ export async function createCreatorForWorkspace(
 
   try {
     return await db.transaction(async (tx) => {
-      const duplicate = await findDuplicateCreator(platform, parsed.handleKey);
-      if (duplicate) throw duplicateError(parsed.handle, duplicate);
+      const duplicate = await findDuplicateCreator(platform, resolvedHandle);
+      if (duplicate) throw duplicateError(resolvedHandle, duplicate);
 
-      const now = new Date();
       const creatorId = `cr-${randomUUID()}`;
       const accountId = `cpa-${randomUUID()}`;
       const [creatorRow] = await tx
@@ -690,9 +860,9 @@ export async function createCreatorForWorkspace(
         .values({
           id: creatorId,
           name: displayName,
-          handle: parsed.handle,
-          bio: "",
-          avatarUrl: null,
+          handle: resolvedHandle,
+          bio,
+          avatarUrl,
           type: creatorType,
           origin: "local",
           createdAt: now,
@@ -705,12 +875,12 @@ export async function createCreatorForWorkspace(
           id: accountId,
           creatorId,
           platform,
-          platformUserId: parsed.handle,
-          handle: parsed.handle,
-          profileUrl: parsed.profileUrl,
-          followers: 0,
+          platformUserId,
+          handle: resolvedHandle,
+          profileUrl: resolvedProfileUrl,
+          followers,
           postsCount: 0,
-          verified: false,
+          verified,
           location: null,
           joined: null,
           medianViews: null,
@@ -724,7 +894,7 @@ export async function createCreatorForWorkspace(
           includeReposts,
           excludeFromFeed,
           baseline,
-          raw: null,
+          raw,
           createdAt: now,
           updatedAt: now,
         })
@@ -735,13 +905,13 @@ export async function createCreatorForWorkspace(
         accountId,
         connectionId,
         platform,
-        targetHandle: parsed.handle,
+        targetHandle: resolvedHandle,
         enabled: track,
         cadence: frequency,
         actor,
-        input: { handle: parsed.handle },
+        input: { handle: resolvedHandle },
         maxItems: maxPosts,
-        nextRunAt: null,
+        nextRunAt,
         createdAt: now,
         updatedAt: now,
       });
@@ -750,13 +920,13 @@ export async function createCreatorForWorkspace(
   } catch (error) {
     if (error instanceof CreatorServiceError) throw error;
     if (isUniqueViolation(error)) {
-      const existing = await findDuplicateCreator(platform, parsed.handleKey);
-      if (existing) throw duplicateError(parsed.handle, existing);
+      const existing = await findDuplicateCreator(platform, resolvedHandle);
+      if (existing) throw duplicateError(resolvedHandle, existing);
       throw new CreatorServiceError(
         409,
         "DUPLICATE",
-        `@${parsed.handle} is already tracked.`,
-        { existingHandle: parsed.handle },
+        `@${resolvedHandle} is already tracked.`,
+        { existingHandle: resolvedHandle },
       );
     }
     throw error;
@@ -840,6 +1010,11 @@ export async function updateCreatorTracking(
     );
   }
   const { creator, account } = resolved;
+  const [scheduleSettings] = await db
+    .select({ timezone: workspaceSettings.timezone, dailyTime: workspaceSettings.dailyTime })
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.workspaceId, workspaceId))
+    .limit(1);
 
   return db.transaction(async (tx) => {
     const now = new Date();
@@ -885,10 +1060,21 @@ export async function updateCreatorTracking(
     const cadence = patch.frequency ?? updatedAccount.frequency;
     const maxItems = patch.maxPosts ?? updatedAccount.maxPosts;
 
+    const nextRunAt = nextDailyRunAt(
+      scheduleSettings?.dailyTime ?? "06:00",
+      scheduleSettings?.timezone ?? "UTC",
+      now,
+    );
     if (existingConfig) {
       await tx
         .update(trackingConfigs)
-        .set({ enabled, cadence, maxItems, updatedAt: now })
+        .set({
+          enabled,
+          cadence,
+          maxItems,
+          ...(enabled && existingConfig.nextRunAt === null ? { nextRunAt } : {}),
+          updatedAt: now,
+        })
         .where(eq(trackingConfigs.id, existingConfig.id));
     } else {
       await tx.insert(trackingConfigs).values({
@@ -903,7 +1089,7 @@ export async function updateCreatorTracking(
         actor: getPlatformActor(platform, connection?.actorConfig ?? null),
         input: { handle: account.handle },
         maxItems,
-        nextRunAt: null,
+        nextRunAt: enabled ? nextRunAt : null,
         createdAt: now,
         updatedAt: now,
       });
@@ -919,6 +1105,199 @@ export async function updateCreatorTracking(
       updatedCreator = row;
     }
     return { creator: updatedCreator, account: updatedAccount };
+  });
+}
+
+export interface SyncCreatorMetadataResult {
+  creator: typeof creators.$inferSelect;
+  account: typeof creatorPlatformAccounts.$inferSelect;
+  metadata: {
+    status: "synced";
+    checkedAt: string;
+    channelId: string | null;
+    handle: string | null;
+    name: string | null;
+    avatarUrl: string | null;
+    bio: string | null;
+    subscriberCount: number | null;
+    verified: boolean;
+  };
+}
+
+export async function syncCreatorMetadata(
+  rawHandle: string,
+  options?: { metadataFetcher?: (url: string) => Promise<YouTubeMetadataFetchResult> },
+): Promise<SyncCreatorMetadataResult> {
+  const resolved = await resolveCreatorByHandle(rawHandle);
+  if (!resolved) {
+    throw new CreatorServiceError(
+      404,
+      "NOT_FOUND",
+      `Creator @${safeDecode(rawHandle).replace(/^@+/, "")} was not found.`,
+    );
+  }
+  const { creator, account } = resolved;
+  const platform = (normalizePlatform(account.platform) ?? "x") as Platform;
+  if (platform !== "youtube") {
+    throw new CreatorServiceError(
+      422,
+      "METADATA_UNSUPPORTED",
+      `Profile sync is not available for ${PLATFORMS[platform]?.name ?? platform} yet.`,
+    );
+  }
+
+  const now = new Date();
+  const checkedAt = now.toISOString();
+  const target =
+    resolveYouTubeMetadataUrl(account.profileUrl ?? "") ??
+    resolveYouTubeMetadataUrl(account.platformUserId ?? "") ??
+    resolveYouTubeMetadataUrl(account.handle);
+
+  let failure: { error: string; code: string; retryable: boolean } | null = null;
+  let metadata: YouTubeChannelMetadata | null = null;
+  if (!target) {
+    failure = {
+      error: "Could not determine a YouTube channel page URL.",
+      code: "INVALID_URL",
+      retryable: true,
+    };
+  } else {
+    try {
+      const fetched = options?.metadataFetcher
+        ? await options.metadataFetcher(target)
+        : await fetchYouTubeChannelMetadata(target, {
+            fallbackHandle: account.handle,
+            requestedUrl: target,
+          });
+      if (fetched.ok) metadata = fetched.metadata;
+      else failure = { error: fetched.error, code: fetched.code, retryable: fetched.retryable };
+    } catch (error) {
+      failure = {
+        error: `Profile metadata lookup failed: ${
+          error instanceof Error ? error.message : "unknown error"
+        }`,
+        code: "UNKNOWN",
+        retryable: true,
+      };
+    }
+  }
+
+  if (!metadata) {
+    const state = createMetadataState({
+      status: "pending",
+      error: failure?.error ?? "Profile metadata lookup failed.",
+      code: failure?.code ?? "UNKNOWN",
+      checkedAt,
+      retryable: failure?.retryable ?? true,
+    });
+    const [failedAccount] = await db
+      .update(creatorPlatformAccounts)
+      .set({
+        raw: mergeMetadataState(account.raw, state),
+        updatedAt: now,
+      })
+      .where(eq(creatorPlatformAccounts.id, account.id))
+      .returning();
+    throw new CreatorServiceError(
+      502,
+      "METADATA_FETCH_FAILED",
+      failure?.error ?? "Profile metadata lookup failed.",
+      { details: { creator, account: failedAccount ?? account } },
+    );
+  }
+
+  const state = createMetadataState({
+    status: "synced",
+    checkedAt,
+    handle: metadata.handle,
+    channelId: metadata.channelId,
+    retryable: false,
+  });
+
+  return db.transaction(async (tx) => {
+    let nextHandle = creator.handle;
+    const canonical = metadata.handle
+      ? normalizeCreatorHandle("youtube", metadata.handle)
+      : null;
+    if (canonical?.ok && canonical.handle !== creator.handle) {
+      const duplicate = await findDuplicateCreator("youtube", canonical.handleKey);
+      if (!duplicate || duplicate.handle.toLowerCase() === creator.handle.toLowerCase()) {
+        nextHandle = canonical.handle;
+      }
+    }
+    const nextProfileUrl =
+      metadata.canonicalUrl ??
+      account.profileUrl ??
+      creatorProfileUrl("youtube", nextHandle);
+
+    const currentName = (creator.name ?? "").trim();
+    const replaceName =
+      !currentName ||
+      currentName.toLowerCase() === creator.handle.toLowerCase() ||
+      currentName.toLowerCase() === account.handle.toLowerCase() ||
+      currentName.toLowerCase() === nextHandle.toLowerCase();
+    const metadataName = (metadata.name ?? "").trim().slice(0, 120);
+    const nextName = replaceName && metadataName ? metadataName : creator.name;
+    const nextBio =
+      (!(creator.bio ?? "").trim() && metadata.bio?.trim()) ? metadata.bio.trim() : creator.bio;
+    const nextAvatar = metadata.avatarUrl?.trim() ? metadata.avatarUrl.trim() : creator.avatarUrl;
+
+    const [updatedCreator] = await tx
+      .update(creators)
+      .set({
+        name: nextName,
+        handle: nextHandle,
+        bio: nextBio,
+        avatarUrl: nextAvatar,
+        updatedAt: now,
+      })
+      .where(eq(creators.id, creator.id))
+      .returning();
+
+    const nextPlatformUserId =
+      metadata.channelId ??
+      (account.platformUserId?.trim() &&
+      account.platformUserId.trim().toLowerCase() !== account.handle.toLowerCase()
+        ? account.platformUserId
+        : nextHandle);
+    const [updatedAccount] = await tx
+      .update(creatorPlatformAccounts)
+      .set({
+        platformUserId: nextPlatformUserId,
+        handle: nextHandle,
+        profileUrl: nextProfileUrl,
+        followers:
+          metadata.subscriberCount !== null && metadata.subscriberCount > 0
+            ? metadata.subscriberCount
+            : account.followers,
+        verified: Boolean(account.verified || metadata.verified),
+        raw: mergeMetadataState(account.raw, state),
+        updatedAt: now,
+      })
+      .where(eq(creatorPlatformAccounts.id, account.id))
+      .returning();
+    if (nextHandle !== account.handle) {
+      await tx
+        .update(trackingConfigs)
+        .set({ targetHandle: nextHandle, updatedAt: now })
+        .where(eq(trackingConfigs.accountId, account.id));
+    }
+
+    return {
+      creator: updatedCreator,
+      account: updatedAccount,
+      metadata: {
+        status: "synced" as const,
+        checkedAt,
+        channelId: metadata.channelId,
+        handle: metadata.handle,
+        name: metadata.name,
+        avatarUrl: metadata.avatarUrl,
+        bio: metadata.bio,
+        subscriberCount: metadata.subscriberCount,
+        verified: metadata.verified,
+      },
+    };
   });
 }
 

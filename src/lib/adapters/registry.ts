@@ -66,6 +66,15 @@ export const PLATFORMS: Record<Platform, PlatformInfo> = {
   },
 };
 
+export function platformDisplayName(platform: string): string {
+  const normalized = platform.trim().toLowerCase() as Platform;
+  const known = PLATFORMS[normalized];
+  if (known) return known.name;
+  const fallback = platform.trim();
+  if (!fallback) return "Unknown";
+  return fallback.charAt(0).toUpperCase() + fallback.slice(1);
+}
+
 export interface LibraryCreatorSample {
   id: string;
   platform: Platform;

@@ -10,10 +10,12 @@ import { SettingsIcon } from "./icons";
 export function AccountCard({
   snapshot,
   onWorkspaceNameChange,
+  onDemoModeChange,
   notify,
 }: {
   snapshot: SettingsSnapshot;
   onWorkspaceNameChange: (name: string) => void;
+  onDemoModeChange: (demoMode: boolean) => void;
   notify: (message: string, tone?: "ok" | "error") => void;
 }) {
   const router = useRouter();
@@ -21,6 +23,7 @@ export function AccountCard({
   const [savingName, setSavingName] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
 
   useEffect(() => {
     setWorkspaceName(snapshot.workspace.name);
@@ -68,6 +71,38 @@ export function AccountCard({
       notify(message, "error");
     } finally {
       setSavingName(false);
+    }
+  }
+
+  async function handleDemoModeChange(nextDemoMode: boolean) {
+    if (switchingMode) return;
+    setSwitchingMode(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ demoMode: nextDemoMode }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        settings?: { demoMode?: boolean };
+        error?: string;
+      };
+      if (!res.ok || !data.settings) {
+        notify(data.error ?? "Could not change the workspace mode.", "error");
+        return;
+      }
+      onDemoModeChange(Boolean(data.settings.demoMode));
+      notify(
+        nextDemoMode
+          ? "Demo mode enabled — scrapes use simulated fixture posts."
+          : "Live mode selected — add an Apify key if you have not connected one yet.",
+      );
+      router.refresh();
+    } catch {
+      notify("Could not reach the server to change the workspace mode.", "error");
+    } finally {
+      setSwitchingMode(false);
     }
   }
 
@@ -149,18 +184,38 @@ export function AccountCard({
         </div>
       </div>
 
-      <div className="form-row">
+      <div className="form-row" id="demo-mode-setting">
         <div>
           <div className="form-label">Demo mode</div>
           <div className="form-help">
-            Demo mode runs scrapes against mocked Apify actor data and never makes external network
-            calls or spends credits. Settings and scoring changes still persist to your database.
+            Demo mode runs scrapes against mocked Apify actor data with simulated posts, and never
+            makes external network calls or spends credits. Settings and scoring changes still
+            persist to your database.
           </div>
+          {snapshot.instanceDemoMode && !snapshot.workspace.demoMode ? (
+            <div className="form-help" style={{ color: "#eccb86", marginTop: 6 }}>
+              OPENEDEN_DEMO_MODE=1 is set on this instance, so demo mode still applies. Set
+              OPENEDEN_DEMO_MODE=0 in .env for live scraping.
+            </div>
+          ) : null}
         </div>
-        <div className="form-control">
+        <div className="form-control" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className={snapshot.workspace.demoMode ? "pill amber" : "pill gray"}>
             {snapshot.workspace.demoMode ? "On" : "Off"}
           </span>
+          <button
+            type="button"
+            className={`btn sm ${snapshot.workspace.demoMode ? "primary" : "dark"}`}
+            id={snapshot.workspace.demoMode ? "settings-switch-live-mode" : "settings-enable-demo-mode"}
+            disabled={switchingMode}
+            onClick={() => void handleDemoModeChange(!snapshot.workspace.demoMode)}
+          >
+            {switchingMode
+              ? "Saving…"
+              : snapshot.workspace.demoMode
+                ? "Switch to Live Mode"
+                : "Enable Demo Mode"}
+          </button>
         </div>
       </div>
 

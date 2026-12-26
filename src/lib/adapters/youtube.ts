@@ -16,6 +16,43 @@ import {
 } from "./common";
 import type { AdapterContext, NormalizedDatasetItem, PlatformAdapter } from "./types";
 
+import type { NormalizedMedia } from "./types";
+import { parseDurationSeconds } from "@/lib/youtube/duration";
+import { youtubeThumbnailUrl } from "@/lib/youtube/rss";
+
+function isYouTubePageUrl(value: string): boolean {
+  if (/youtube\.com\/watch\?v=|youtu\.be\//i.test(value)) return true;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    const path = url.pathname.toLowerCase();
+    if (host === "youtu.be" || host.endsWith(".youtu.be")) return true;
+    if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+      return (
+        path === "/watch" ||
+        path.startsWith("/shorts") ||
+        path.startsWith("/live") ||
+        path.startsWith("/embed") ||
+        path.startsWith("/playlist") ||
+        path.startsWith("/results")
+      );
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+/** Reject page URLs (watch?v=, youtu.be/…) so they are never used as an <img src>. */
+export function sanitizeYouTubeImageUrl(value: string | null | undefined): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("data:image/")) return raw;
+  if (isYouTubePageUrl(raw)) return null;
+  if (!/^https?:\/\//i.test(raw)) return null;
+  return raw;
+}
+
 const metadata = PLATFORMS.youtube;
 const ACTOR_PRIMARY = metadata.actor;
 const ACTOR_FALLBACK = metadata.fallback;
@@ -99,8 +136,28 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     raw.videoDescription,
     raw.text,
   ) ?? "";
-  const text = title && description ? `${title}\n\n${description}` : title || description;
+  const text = description || title;
   if (!title && !description) warnings.push(`YouTube item ${id} has empty title/description`);
+
+  const durationCandidates = [
+    raw.durationSeconds,
+    raw.duration_seconds,
+    raw.duration,
+    raw.lengthSeconds,
+    raw.length_seconds,
+    raw.lengthText,
+    raw.durationText,
+    raw.contentDetails ? pick(raw.contentDetails, "duration") : undefined,
+    pick(raw, "contentDetails.duration"),
+  ];
+  let durationSeconds: number | null = null;
+  for (const candidate of durationCandidates) {
+    const parsed = parseDurationSeconds(candidate);
+    if (parsed !== null) {
+      durationSeconds = parsed;
+      break;
+    }
+  }
 
   const postedAt = firstDate(
     raw,
@@ -130,14 +187,17 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     firstString(raw.videoUrl, raw.video_url, raw.url, raw.link, raw.watchUrl, raw.embedUrl) ??
     `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
   const typeRaw = (firstString(raw.type, raw.videoType, raw.video_type) ?? "").toLowerCase();
+  const mediaKindRaw = (firstString(raw.mediaKind, raw.media_kind) ?? "").toLowerCase();
   const isShort =
     typeRaw.includes("shorts") ||
+    mediaKindRaw === "short" ||
     /\/shorts\//i.test(url) ||
     firstBoolean(raw.isShort, raw.is_short) ||
     /#shorts\b/i.test(title);
   const kind = isShort ? "reel" : normalizeKind(raw, "youtube");
+  const mediaKind = isShort ? ("short" as const) : ("video" as const);
 
-  const thumbnailUrl = firstString(
+  const rawThumbnailUrl = firstString(
     raw.thumbnailUrl,
     raw.thumbnail_url,
     raw.thumbnail,
@@ -146,22 +206,26 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     raw.thumbnail_hd,
     pick(raw, "thumbnails.0.url"),
     pick(raw, "thumbnail.url"),
+    pick(raw, "snippet.thumbnails.high.url"),
   );
-  const mediaSrc = thumbnailUrl ?? url;
-  const media = {
-    type: "video" as const,
-    src: mediaSrc,
-    url,
-    thumbnailUrl: thumbnailUrl ?? null,
-    items: [
-      {
+  const thumbnailUrl =
+    sanitizeYouTubeImageUrl(rawThumbnailUrl) ?? youtubeThumbnailUrl(id, "hqdefault");
+  const media: NormalizedMedia | undefined = thumbnailUrl
+    ? {
         type: "video" as const,
-        src: mediaSrc,
+        src: thumbnailUrl,
         url,
-        ...(thumbnailUrl ? { thumbnailUrl } : {}),
-      },
-    ],
-  };
+        thumbnailUrl,
+        items: [
+          {
+            type: "video" as const,
+            src: thumbnailUrl,
+            url,
+            thumbnailUrl,
+          },
+        ],
+      }
+    : undefined;
 
   const latest = rec(raw.latestMetadata) ?? rec(raw.latest_metadata) ?? {};
   const metrics = emptyMetrics();
@@ -198,7 +262,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   );
   if (!hasAnyMetric(metrics)) warnings.push(`YouTube item ${id} has no engagement metrics`);
 
-  const avatarUrl = firstString(
+  const rawAvatarUrl = firstString(
     raw.channelAvatar,
     raw.channelAvatarUrl,
     raw.channel_avatar,
@@ -214,6 +278,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     about.thumbnail,
     pickValue(about, ["avatar.url"]),
   );
+  const avatarUrl = sanitizeYouTubeImageUrl(rawAvatarUrl);
   const followers = firstCount(
     raw.numberOfSubscribers,
     raw.number_of_subscribers,
@@ -289,6 +354,10 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
       url,
       kind,
       text,
+      title: title || null,
+      thumbnailUrl: thumbnailUrl ?? null,
+      durationSeconds,
+      mediaKind,
       media,
       postedAt,
       views: metrics.views,
@@ -301,7 +370,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
       shares: metrics.shares,
       saves: metrics.saves,
       language: firstString(raw.language, raw.lang, raw.defaultLanguage) ?? null,
-      raw: { ...raw, isShort },
+      raw: { ...raw, isShort, mediaKind, durationSeconds },
     },
     metrics,
     warnings,
@@ -344,6 +413,7 @@ export const youtubeAdapter: PlatformAdapter = {
         maxItems: perTarget * Math.max(1, channelUrls.length),
         includeShorts: true,
         fetchLatestMetadata: true,
+        downloadSubtitles: false,
       };
     }
     const oldestPostDate = since ? since.toISOString().slice(0, 10) : undefined;
@@ -353,6 +423,7 @@ export const youtubeAdapter: PlatformAdapter = {
       maxResultsShorts: perTarget,
       maxResultStreams: 0,
       sortVideosBy: "NEWEST",
+      downloadSubtitles: false,
       ...(oldestPostDate ? { oldestPostDate } : {}),
     };
   },

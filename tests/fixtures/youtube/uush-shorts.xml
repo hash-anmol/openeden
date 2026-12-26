@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <yt:videoId>shortVid001</yt:videoId>
+    <yt:channelId>UCdemo0000000000000001</yt:channelId>
+    <title>Quick Short &amp; tip</title>
+    <link rel="alternate" href="https://www.youtube.com/shorts/shortVid001"/>
+    <published>2026-12-23T12:00:00Z</published>
+    <media:group>
+      <media:description>Short form caption</media:description>
+      <media:community>
+        <media:statistics views="9000"/>
+        <media:starRating count="450"/>
+      </media:community>
+    </media:group>
+  </entry>
+</feed>

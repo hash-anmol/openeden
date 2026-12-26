@@ -57,6 +57,11 @@ function budgetLockKey(workspaceId: string): string {
   return `budget:${workspaceId}`;
 }
 
+async function ledgerRunId(client: PoolClient, runId: string): Promise<string | null> {
+  const res = await client.query("select id from scrape_runs where id = $1 limit 1", [runId]);
+  return res.rows[0] ? String(res.rows[0].id) : null;
+}
+
 async function lockBudget(client: PoolClient, workspaceId: string): Promise<void> {
   await client.query("select pg_advisory_xact_lock(hashtext($1))", [budgetLockKey(workspaceId)]);
 }
@@ -161,10 +166,11 @@ export async function reserveBudget(input: ReserveBudgetInput): Promise<ReserveB
     }
 
     const eventId = `ue-${randomUUID()}`;
+    const runRef = await ledgerRunId(client, input.runId);
     await client.query(
       `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
        values ($1, $2, $3, 'hold', $4, $5, $6)`,
-      [eventId, input.workspaceId, input.runId, amountUsd.toFixed(6), holdKey, now.toISOString()],
+      [eventId, input.workspaceId, runRef, amountUsd.toFixed(6), holdKey, now.toISOString()],
     );
     const usedUsd = roundUsd(currentUsed + amountUsd, 6);
     await client.query("commit");
@@ -219,6 +225,7 @@ export async function settleBudget(input: SettleBudgetInput): Promise<SettleBudg
       6,
     );
 
+    const runRef = await ledgerRunId(client, input.runId);
     if (reservedUsd > 0) {
       await client.query(
         `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
@@ -227,7 +234,7 @@ export async function settleBudget(input: SettleBudgetInput): Promise<SettleBudg
         [
           `ue-${randomUUID()}`,
           input.workspaceId,
-          input.runId,
+          runRef,
           (-reservedUsd).toFixed(6),
           releaseKey,
           now.toISOString(),
@@ -240,7 +247,7 @@ export async function settleBudget(input: SettleBudgetInput): Promise<SettleBudg
       `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
        values ($1, $2, $3, 'settle', $4, $5, $6)
        on conflict (idempotency_key) do nothing`,
-      [settleId, input.workspaceId, input.runId, observedUsd.toFixed(6), settleKey, now.toISOString()],
+      [settleId, input.workspaceId, runRef, observedUsd.toFixed(6), settleKey, now.toISOString()],
     );
     const settled = await client.query(
       "select id, amount_usd from usage_events where idempotency_key = $1 limit 1",
@@ -300,6 +307,7 @@ export async function releaseBudgetHold(input: {
       return { released: false, amountUsd: 0, reason: "no-hold" };
     }
     const reservedUsd = roundUsd(Math.max(0, Number(holdRow.rows[0].amount_usd)), 6);
+    const runRef = await ledgerRunId(client, input.runId);
     await client.query(
       `insert into usage_events (id, workspace_id, run_id, kind, amount_usd, idempotency_key, created_at)
        values ($1, $2, $3, 'adjust', $4, $5, $6)
@@ -307,7 +315,7 @@ export async function releaseBudgetHold(input: {
       [
         `ue-${randomUUID()}`,
         input.workspaceId,
-        input.runId,
+        runRef,
         (-reservedUsd).toFixed(6),
         releaseKey,
         now.toISOString(),

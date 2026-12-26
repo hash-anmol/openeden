@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Toast } from "@/components/ui";
 import { PLATFORMS } from "@/lib/adapters/registry";
 import { creatorProfileUrl } from "@/lib/creators/handle";
+import { readMetadataState } from "@/lib/creators/metadata-state";
+import { getCreatorTrackingStatus } from "@/lib/creators/status";
 import {
   fmtDate,
   fmtDateTime,
@@ -164,9 +166,11 @@ export function CreatorProfile({
   initialToast?: string | null;
 }) {
   const router = useRouter();
-  const { creator, stats, posts, asOf } = profile;
+  const { stats, posts, asOf } = profile;
+  const [creator, setCreator] = useState(profile.creator);
   const [account, setAccount] = useState(profile.account);
   const [lists, setLists] = useState(profile.lists);
+  useEffect(() => setCreator(profile.creator), [profile.creator]);
   useEffect(() => setAccount(profile.account), [profile.account]);
   useEffect(() => setLists(profile.lists), [profile.lists]);
 
@@ -182,6 +186,7 @@ export function CreatorProfile({
   const [addToListOpen, setAddToListOpen] = useState(false);
   const [busyListId, setBusyListId] = useState<string | null>(null);
   const [busyToggle, setBusyToggle] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -324,6 +329,115 @@ export function CreatorProfile({
       );
     } finally {
       setBusyToggle(false);
+    }
+  }
+
+  async function syncNow() {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/sync`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        creator?: Record<string, unknown>;
+        account?: Record<string, unknown>;
+        metadata?: { checkedAt?: string };
+      };
+      if (!res.ok) {
+        const message =
+          typeof data.error === "string" && data.error.trim()
+            ? data.error.trim()
+            : `Profile sync failed (${res.status}).`;
+        if (data.account) {
+          const rawAccount = data.account;
+          const metadata = readMetadataState(rawAccount.raw, "youtube");
+          setAccount((prev) => ({
+            ...prev,
+            verified:
+              typeof rawAccount.verified === "boolean" ? rawAccount.verified : prev.verified,
+            followers:
+              typeof rawAccount.followers === "number" ? rawAccount.followers : prev.followers,
+            metadataStatus: "pending",
+            metadataPending: true,
+            metadataError: metadata.error ?? message,
+            metadataCheckedAt: metadata.checkedAt,
+          }));
+        } else {
+          setAccount((prev) => ({
+            ...prev,
+            metadataStatus: "pending",
+            metadataPending: true,
+            metadataError: message,
+          }));
+        }
+        setToast(message);
+        router.refresh();
+        return;
+      }
+      if (data.creator) {
+        const nextCreator = data.creator;
+        setCreator((prev) => ({
+          ...prev,
+          name:
+            typeof nextCreator.name === "string" && nextCreator.name.trim()
+              ? nextCreator.name.trim()
+              : prev.name,
+          handle:
+            typeof nextCreator.handle === "string" && nextCreator.handle.trim()
+              ? nextCreator.handle.trim()
+              : prev.handle,
+          bio: typeof nextCreator.bio === "string" ? nextCreator.bio : prev.bio,
+          avatarUrl:
+            typeof nextCreator.avatarUrl === "string" && nextCreator.avatarUrl.trim()
+              ? nextCreator.avatarUrl.trim()
+              : prev.avatarUrl,
+        }));
+      }
+      if (data.account) {
+        const rawAccount = data.account;
+        const metadata = readMetadataState(rawAccount.raw, "youtube");
+        setAccount((prev) => ({
+          ...prev,
+          handle:
+            typeof rawAccount.handle === "string" && rawAccount.handle.trim()
+              ? rawAccount.handle.trim()
+              : prev.handle,
+          profileUrl:
+            typeof rawAccount.profileUrl === "string" ? rawAccount.profileUrl : prev.profileUrl,
+          followers:
+            typeof rawAccount.followers === "number" ? rawAccount.followers : prev.followers,
+          verified:
+            typeof rawAccount.verified === "boolean" ? rawAccount.verified : prev.verified,
+          lastScrapedAt:
+            typeof rawAccount.lastScrapedAt === "string"
+              ? rawAccount.lastScrapedAt
+              : rawAccount.lastScrapedAt === null
+                ? null
+                : prev.lastScrapedAt,
+          metadataStatus: metadata.status,
+          metadataPending: metadata.pending,
+          metadataError: metadata.error,
+          metadataCheckedAt:
+            metadata.checkedAt ??
+            (typeof data.metadata?.checkedAt === "string" ? data.metadata.checkedAt : null),
+        }));
+      }
+      setToast(`Profile synced for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message ? error.message : "Could not sync profile.";
+      setAccount((prev) => ({
+        ...prev,
+        metadataStatus: "pending",
+        metadataPending: true,
+        metadataError: message,
+      }));
+      setToast(message);
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -675,14 +789,33 @@ export function CreatorProfile({
     );
   }
 
-  const statusPill = pending ? (
-    <span className="pill amber">Pending first scrape</span>
-  ) : account.enabled ? (
-    <span className="pill green">
-      {account.frequency === "Daily" ? "Tracking daily" : `Tracking · ${account.frequency}`}
+  const trackingStatus = getCreatorTrackingStatus({
+    ...account,
+    pending,
+    lastError: account.lastError ?? null,
+    metadataError: account.metadataError ?? null,
+    metadataStatus: account.metadataStatus ?? null,
+    syncing,
+  });
+  const statusPillClass =
+    trackingStatus.kind === "error"
+      ? "red"
+      : trackingStatus.kind === "paused"
+        ? "gray"
+        : trackingStatus.kind === "pending"
+          ? "amber"
+          : trackingStatus.kind === "syncing"
+            ? "blue"
+            : "green";
+  const statusPill = (
+    <span
+      className={`pill ${statusPillClass}`}
+      id="profile-tracking-status"
+      data-status-kind={trackingStatus.kind}
+      title={trackingStatus.detail ?? trackingStatus.label}
+    >
+      {trackingStatus.label}
     </span>
-  ) : (
-    <span className="pill gray">Paused</span>
   );
 
   return (
@@ -745,6 +878,11 @@ export function CreatorProfile({
               Last scrape{" "}
               {account.lastScrapedAt ? `${fmtDateTime(account.lastScrapedAt)} UTC` : "pending"}
             </span>
+            {account.metadataCheckedAt ? (
+              <span>
+                Profile sync <b>{fmtDateTime(account.metadataCheckedAt)} UTC</b>
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="profile-actions">
@@ -765,6 +903,17 @@ export function CreatorProfile({
               onClick={() => setAddToListOpen(true)}
             >
               <CreatorIcon name="folderPlus" size={15} /> Add to list
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              id="profile-sync-now"
+              title="Refresh public profile details (free metadata sync, no scrape spend)"
+              disabled={syncing}
+              onClick={() => void syncNow()}
+            >
+              <CreatorIcon name="refresh" size={15} />
+              {syncing ? "Syncing…" : "Sync now"}
             </button>
             <button
               type="button"

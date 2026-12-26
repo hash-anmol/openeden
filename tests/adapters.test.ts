@@ -306,6 +306,7 @@ describe("adapter buildInput", () => {
       maxResultsShorts: 100,
       maxResultStreams: 0,
       sortVideosBy: "NEWEST",
+      downloadSubtitles: false,
       oldestPostDate: "2026-12-20",
     });
     const fallback = youtube.buildInput(targets, 100, SINCE, youtube.metadata.fallback);
@@ -314,6 +315,7 @@ describe("adapter buildInput", () => {
       maxItems: 300,
       includeShorts: true,
       fetchLatestMetadata: true,
+      downloadSubtitles: false,
     });
     expect(fallback).not.toHaveProperty("oldestPostDate");
     expect(fallback).not.toHaveProperty("uploadDate");
@@ -325,6 +327,7 @@ describe("adapter buildInput", () => {
       maxItems: 50,
       includeShorts: true,
       fetchLatestMetadata: true,
+      downloadSubtitles: false,
     });
   });
 });

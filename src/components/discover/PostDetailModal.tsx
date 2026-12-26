@@ -7,6 +7,7 @@ import type { OutlierRules } from "@/lib/scoring";
 import { formatInt, formatNumber, relativeTime, formatDateShort } from "@/lib/discover/format";
 import { buildOutlierMath, categoryFlagsForPost } from "@/lib/discover/filters";
 import { fetchSavedPostIds } from "@/lib/discover/client-api";
+import { platformDisplayName } from "@/lib/adapters/registry";
 import { PostText } from "@/components/discover/PostCard";
 import { MediaBlock } from "@/components/discover/MediaBlock";
 import { SavePicker } from "@/components/discover/SavePicker";
@@ -104,10 +105,7 @@ export function PostDetailModal({
   });
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
-  const platformLabel =
-    detail.platform === "x"
-      ? "X (Twitter)"
-      : detail.platform.charAt(0).toUpperCase() + detail.platform.slice(1);
+  const platformLabel = platformDisplayName(detail.platform);
   const metricItems: { label: string; value: number | null }[] = [
     { label: "Views", value: detail.views },
     { label: "Likes", value: detail.likes },
@@ -189,7 +187,13 @@ export function PostDetailModal({
                     {relativeTime(detail.postedAt, meta.asOfISO)} ago
                   </div>
                 </div>
-                <span className="platform-mark" style={{ marginLeft: "auto" }}>
+                <span
+                  className="platform-mark"
+                  style={{ marginLeft: "auto" }}
+                  title={platformLabel}
+                  aria-label={platformLabel}
+                  role="img"
+                >
                   <BrandIcon name={platformBrand(detail.platform)} size={18} />
                 </span>
               </div>

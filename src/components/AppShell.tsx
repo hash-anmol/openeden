@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Icon } from "@/components/ui";
+import { DemoModeBanner } from "@/components/DemoModeBanner";
 
 const NAV = [
   { href: "/discover", label: "Discover", icon: "compass" },
@@ -102,6 +103,7 @@ export function AppShell({
             </div>
           </div>
         </div>
+        <DemoModeBanner demoMode={demoMode} />
         <main className="page">{children}</main>
       </div>
     </div>

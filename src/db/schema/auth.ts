@@ -173,6 +173,19 @@ export const workspaceSettings = pgTable("workspace_settings", {
   outlierRules: jsonb("outlier_rules").$type<typeof DEFAULT_OUTLIER_RULES>().notNull().default(DEFAULT_OUTLIER_RULES),
   creatorTypes: jsonb("creator_types").$type<string[]>().notNull().default(DEFAULT_CREATOR_TYPES),
   actorChoices: jsonb("actor_choices").$type<Record<string, unknown>>().notNull().default({}),
+  youtubeStrategy: text("youtube_strategy")
+    .$type<"auto" | "rss_api" | "rss_apify" | "apify_only">()
+    .notNull()
+    .default("auto"),
+  youtubeTranscriptActor: text("youtube_transcript_actor")
+    .notNull()
+    .default("streamers/youtube-scraper"),
+  youtubeTranscriptCostCapUsd: numeric("youtube_transcript_cost_cap_usd", {
+    precision: 10,
+    scale: 4,
+  })
+    .notNull()
+    .default("0.05"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
