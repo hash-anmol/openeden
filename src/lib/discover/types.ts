@@ -79,9 +79,14 @@ export interface DiscoverCreator {
 
 export interface DiscoverPostView {
   id: string;
+  platformPostId: string | null;
   url: string | null;
   platform: string;
   kind: string;
+  title: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  mediaKind: string | null;
   text: string;
   title?: string | null;
   thumbnailUrl?: string | null;

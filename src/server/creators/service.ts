@@ -508,6 +508,12 @@ export async function getCreatorProfile(
   const postRows = await db
     .select({
       id: posts.id,
+      platform: posts.platform,
+      platformPostId: posts.platformPostId,
+      title: posts.title,
+      thumbnailUrl: posts.thumbnailUrl,
+      durationSeconds: posts.durationSeconds,
+      mediaKind: posts.mediaKind,
       text: posts.text,
       url: posts.url,
       kind: posts.kind,
@@ -542,6 +548,12 @@ export async function getCreatorProfile(
     }
     byPost.set(row.id, {
       id: row.id,
+      platform: row.platform ?? null,
+      platformPostId: row.platformPostId ?? null,
+      title: row.title ?? null,
+      thumbnailUrl: row.thumbnailUrl ?? null,
+      durationSeconds: row.durationSeconds ?? null,
+      mediaKind: row.mediaKind ?? null,
       text: row.text ?? "",
       url: row.url ?? null,
       kind: row.kind,

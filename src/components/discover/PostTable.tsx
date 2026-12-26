@@ -109,7 +109,9 @@ export function PostTable({
                       : "Post";
               const cellText = isNewsletter
                 ? post.title?.trim() || post.text.replace(/\s+/g, " ").trim() || "—"
-                : post.text.replace(/\s+/g, " ").slice(0, 170) || "—";
+                : (post.platform === "youtube" ? post.title || post.text : post.text)
+                    .replace(/\s+/g, " ")
+                    .slice(0, 170) || "—";
               const metaSuffix = isNewsletter
                 ? ` · RSS${post.readingTimeMinutes ? ` · ${post.readingTimeMinutes} min read` : ""}`
                 : post.media

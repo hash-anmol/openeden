@@ -81,7 +81,13 @@ export interface ProfileListSummary extends ListSummary {
 
 export interface ProfilePost {
   id: string;
+  platform?: string | null;
+  platformPostId?: string | null;
   text: string;
+  title: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  mediaKind: string | null;
   url: string | null;
   kind: string;
   postedAt: string;

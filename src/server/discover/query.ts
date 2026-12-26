@@ -39,9 +39,14 @@ const DETAIL_FROM = `
 
 const POST_COLUMNS = `
   p.id,
+  p.platform_post_id,
   p.url,
   p.platform,
   p.kind,
+  p.title,
+  p.thumbnail_url,
+  p.duration_seconds,
+  p.media_kind,
   p.text,
   p.title,
   p.thumbnail_url,
@@ -135,9 +140,14 @@ interface FacetRow {
 
 interface PostRow {
   id: string;
+  platform_post_id: string | null;
   url: string | null;
   platform: string;
   kind: string;
+  title: string | null;
+  thumbnail_url: string | null;
+  duration_seconds: number | null;
+  media_kind: string | null;
   text: string;
   title: string | null;
   thumbnail_url: string | null;
@@ -197,9 +207,14 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
   const handle = row.creator_handle || "unknown";
   return {
     id: row.id,
+    platformPostId: row.platform_post_id ?? null,
     url: row.url ?? null,
     platform: row.platform,
     kind: row.kind,
+    title: row.title ?? null,
+    thumbnailUrl: row.thumbnail_url ?? null,
+    durationSeconds: toInt(row.duration_seconds),
+    mediaKind: row.media_kind ?? null,
     text: row.text ?? "",
     title: row.title ?? null,
     thumbnailUrl: row.thumbnail_url ?? null,

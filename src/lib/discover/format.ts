@@ -1,4 +1,6 @@
 import { formatMultiple } from "@/lib/scoring";
+import { platformDisplayName } from "@/lib/adapters/registry";
+import { formatYouTubeDisplayUrl } from "@/lib/youtube/video";
 
 export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -153,4 +155,37 @@ export function mediaSummary(
     type: typeof record.type === "string" ? record.type : "image",
     src: record.src,
   };
+}
+
+export function platformTooltip(platform: string | null | undefined): string {
+  const normalized = (platform ?? "").trim().toLowerCase();
+  if (!normalized) return "Unknown platform";
+  return platformDisplayName(normalized);
+}
+
+/**
+ * Normalizes post URLs for display: youtu.be/{id} for YouTube videos, x.com
+ * for X/Twitter, and host-stripped URLs for other platforms.
+ */
+export function formatPostDisplayUrl(
+  url: string | null | undefined,
+  platform?: string | null,
+): string | null {
+  const raw = (url ?? "").trim();
+  if (!raw) return null;
+  const normalizedPlatform = (platform ?? "").trim().toLowerCase();
+  if (normalizedPlatform === "youtube" || /(?:youtube\.com|youtu\.be)/i.test(raw)) {
+    return formatYouTubeDisplayUrl(raw) ?? "youtube.com";
+  }
+  let cleaned = raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/^m\./i, "");
+  if (
+    normalizedPlatform === "x" ||
+    /^(?:x|twitter)\.com(?:\/|$)/i.test(cleaned)
+  ) {
+    cleaned = cleaned.replace(/^(?:x|twitter)\.com/i, "x.com");
+  }
+  return cleaned || null;
 }
