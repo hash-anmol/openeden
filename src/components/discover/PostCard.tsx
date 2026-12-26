@@ -15,7 +15,8 @@ import {
 } from "@/lib/discover/format";
 import { categoryFlagsForPost } from "@/lib/discover/filters";
 import { MediaBlock } from "@/components/discover/MediaBlock";
-import { platformDisplayName } from "@/lib/adapters/registry";
+import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
+import { platformTooltip } from "@/lib/discover/format";
 import {
   BrandIcon,
   DIcon,
@@ -66,6 +67,23 @@ export function PostCard({
   onToggleSaved: (postId: string, nextSaved: boolean) => void;
 }) {
   const creator = post.creator;
+  if (post.platform === "youtube") {
+    return (
+      <YouTubeVideoCard
+        post={post}
+        creator={creator}
+        asOfISO={asOfISO}
+        rules={rules}
+        saved={saved}
+        saving={saving}
+        showSave
+        showCreatorLinks
+        showPlatform
+        onOpenPost={onOpenPost}
+        onToggleSaved={onToggleSaved}
+      />
+    );
+  }
   const asOf = new Date(asOfISO);
   const flags = categoryFlagsForPost(
     {
@@ -81,7 +99,7 @@ export function PostCard({
   const pct = percentileLabel(post.percentile);
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
-  const platformLabel = platformDisplayName(post.platform);
+  const platformLabel = platformTooltip(post.platform);
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget) return;

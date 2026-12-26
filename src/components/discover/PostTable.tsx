@@ -120,7 +120,12 @@ export function PostTable({
                   <td>
                     <div className="tbl-post">
                       <span className="tbl-text">
-                        {post.text.replace(/\s+/g, " ").slice(0, 170) || "—"}
+                        {(post.platform === "youtube"
+                          ? post.title || post.text
+                          : post.text
+                        )
+                          .replace(/\s+/g, " ")
+                          .slice(0, 170) || "—"}
                       </span>
                       <span className="tbl-meta">
                         {rowKind}

@@ -4,13 +4,28 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { DiscoverMeta, DiscoverPostDetail } from "@/lib/discover/types";
 import type { OutlierRules } from "@/lib/scoring";
-import { formatInt, formatNumber, relativeTime, formatDateShort } from "@/lib/discover/format";
+import {
+  formatDateShort,
+  formatInt,
+  formatNumber,
+  formatPostDisplayUrl,
+  platformTooltip,
+  relativeTime,
+} from "@/lib/discover/format";
 import { buildOutlierMath, categoryFlagsForPost } from "@/lib/discover/filters";
 import { fetchSavedPostIds } from "@/lib/discover/client-api";
-import { platformDisplayName } from "@/lib/adapters/registry";
+import { buildAgentReference } from "@/lib/discover/transcript";
+import { copyTextToClipboard } from "@/lib/discover/clipboard";
+import {
+  extractYouTubeVideoId,
+  isYouTubeShort,
+  youTubeEmbedUrl,
+} from "@/lib/youtube/video";
 import { PostText } from "@/components/discover/PostCard";
 import { MediaBlock } from "@/components/discover/MediaBlock";
 import { SavePicker } from "@/components/discover/SavePicker";
+import { TranscriptPanel } from "@/components/discover/TranscriptPanel";
+import { YouTubeThumbnail } from "@/components/discover/YouTubeVideoCard";
 import {
   BrandIcon,
   DIcon,
@@ -53,13 +68,27 @@ export function PostDetailModal({
   onToast,
 }: PostDetailModalProps) {
   const [showPicker, setShowPicker] = useState(false);
+  const [embedLoaded, setEmbedLoaded] = useState(false);
+  const [agentCopied, setAgentCopied] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const agentCopiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
+    };
+  }, []);
+
+  useEffect(() => {
+    setEmbedLoaded(false);
+    setAgentCopied(false);
+  }, [detail.id]);
+
+  useEffect(() => {
+    return () => {
+      if (agentCopiedTimer.current) clearTimeout(agentCopiedTimer.current);
     };
   }, []);
 
@@ -105,7 +134,24 @@ export function PostDetailModal({
   });
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
-  const platformLabel = platformDisplayName(detail.platform);
+  const platformLabel = platformTooltip(detail.platform);
+  const isYouTube = detail.platform === "youtube";
+  const videoId = isYouTube
+    ? (extractYouTubeVideoId(detail.url) ??
+      extractYouTubeVideoId(detail.platformPostId) ??
+      extractYouTubeVideoId(detail.thumbnailUrl))
+    : null;
+  const embedUrl = videoId ? youTubeEmbedUrl(videoId) : null;
+  const isShort =
+    isYouTube &&
+    isYouTubeShort({
+      kind: detail.kind,
+      url: detail.url,
+      mediaKind: detail.mediaKind,
+      title: detail.title,
+    });
+  const videoTitle = detail.title?.trim() || "Untitled video";
+  const description = detail.text?.trim() ?? "";
   const metricItems: { label: string; value: number | null }[] = [
     { label: "Views", value: detail.views },
     { label: "Likes", value: detail.likes },
@@ -120,9 +166,26 @@ export function PostDetailModal({
   const hasFlags = flags.breakout || flags.hiddenGem || flags.viralNow || flags.allTimeGreat;
   const isReply = detail.kind === "reply";
   const isQuote = detail.kind === "quote";
-  const displayUrl = detail.url
-    ? detail.url.replace(/^https?:\/\/(x|twitter)\.com\//i, "x.com/")
-    : null;
+  const displayUrl = formatPostDisplayUrl(detail.url, detail.platform);
+
+  async function handleCopyAgentReference() {
+    const reference = buildAgentReference({
+      postId: detail.id,
+      url: detail.url,
+      platform: detail.platform,
+      title: detail.title,
+      creatorHandle: creator.handle,
+    });
+    const ok = await copyTextToClipboard(reference);
+    if (!ok) {
+      onToast("Could not copy agent reference");
+      return;
+    }
+    setAgentCopied(true);
+    onToast("Agent reference copied");
+    if (agentCopiedTimer.current) clearTimeout(agentCopiedTimer.current);
+    agentCopiedTimer.current = setTimeout(() => setAgentCopied(false), 1800);
+  }
 
   return (
     <div
@@ -198,13 +261,77 @@ export function PostDetailModal({
                 </span>
               </div>
 
-              <PostText text={detail.text} id="pd-text" />
+              {isYouTube ? (
+                <>
+                  <h3 className="pd-video-title" id="pd-video-title">
+                    {videoTitle}
+                  </h3>
+                  <div className="pd-video-player" id="pd-video-player">
+                    {embedLoaded && embedUrl ? (
+                      <iframe
+                        key={`${detail.id}-embed`}
+                        className="pd-embed"
+                        src={embedUrl}
+                        title={videoTitle}
+                        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                        loading="lazy"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="pd-video-poster"
+                        id="pd-load-embed"
+                        aria-label={`Load YouTube player for ${videoTitle}`}
+                        disabled={!embedUrl}
+                        onClick={() => {
+                          if (embedUrl) setEmbedLoaded(true);
+                        }}
+                      >
+                        <YouTubeThumbnail
+                          thumbnailUrl={detail.thumbnailUrl}
+                          url={detail.url}
+                          videoId={videoId}
+                          title={videoTitle}
+                          durationSeconds={detail.durationSeconds}
+                          kind={detail.kind}
+                          mediaKind={detail.mediaKind}
+                          short={isShort}
+                          loading="eager"
+                        />
+                        <span className="pd-play-hint">
+                          {embedUrl ? "Click to load player" : "Embed unavailable"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  {description && description !== videoTitle ? (
+                    <details className="pd-desc" id="pd-description">
+                      <summary>Video description</summary>
+                      <div className="pd-desc-body">
+                        <PostText text={description} />
+                      </div>
+                    </details>
+                  ) : null}
+                  <TranscriptPanel
+                    postId={detail.id}
+                    title={videoTitle}
+                    url={detail.url}
+                    onToast={onToast}
+                  />
+                </>
+              ) : (
+                <>
+                  <PostText text={detail.text} id="pd-text" />
 
-              {detail.media ? (
-                <div style={{ marginTop: 14 }}>
-                  <MediaBlock media={detail.media} />
-                </div>
-              ) : null}
+                  {detail.media ? (
+                    <div style={{ marginTop: 14 }}>
+                      <MediaBlock media={detail.media} />
+                    </div>
+                  ) : null}
+                </>
+              )}
 
               <div className="pd-source">
                 <span>Source link</span>
@@ -251,6 +378,19 @@ export function PostDetailModal({
                 <Link href={creatorHref} className="btn" id="pd-open-creator">
                   <DIcon name="user" size={16} /> Open creator
                 </Link>
+                <button
+                  type="button"
+                  className={`btn ${agentCopied ? "green" : ""}`.trim()}
+                  id="pd-copy-agent-ref"
+                  onClick={() => void handleCopyAgentReference()}
+                >
+                  {agentCopied ? (
+                    <DIcon name="check" size={15} />
+                  ) : (
+                    <DIcon name="copy" size={15} />
+                  )}{" "}
+                  {agentCopied ? "Copied reference" : "Copy Agent Reference"}
+                </button>
                 <button
                   type="button"
                   className="btn disabled"
@@ -301,7 +441,8 @@ export function PostDetailModal({
                 ) : null}
                 {isReply ? <span className="pill gray">Reply</span> : null}
                 {isQuote ? <span className="pill gray">Quote</span> : null}
-                {!hasFlags && !isReply && !isQuote ? (
+                {isShort ? <span className="pill gray">Short</span> : null}
+                {!hasFlags && !isReply && !isQuote && !isShort ? (
                   <span className="pill gray">No outlier flags</span>
                 ) : null}
               </div>

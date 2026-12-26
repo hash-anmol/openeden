@@ -39,6 +39,7 @@ import { ConfigureDrawer } from "./ConfigureDrawer";
 import { CreatorAvatar } from "./CreatorAvatar";
 import { BrandIcon, CreatorIcon, VerifiedBadge } from "./icons";
 import { TrackingFields } from "./TrackingFields";
+import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
 
 type ActiveTab = "top" | "all" | "lists" | "settings";
 type TopSort = "outlier" | "views" | "likes" | "newest";
@@ -69,9 +70,12 @@ function distributeColumns(posts: ProfilePost[]): ProfilePost[][] {
   const cols: ProfilePost[][] = [[], [], [], []];
   const heights = [0, 0, 0, 0];
   for (const post of posts) {
-    const hasMedia = Boolean(mediaItem(post.media));
-    const lines = Math.min(hasMedia ? 5 : 8, Math.ceil((post.text || "").length / 38));
-    const height = 118 + lines * 21 + (hasMedia ? 250 : 0);
+    const isYouTubePost = Boolean(post.thumbnailUrl || post.title);
+    const hasMedia = isYouTubePost || Boolean(mediaItem(post.media));
+    const sourceText = isYouTubePost ? (post.title || post.text || "") : (post.text || "");
+    const lines = Math.min(isYouTubePost ? 2 : hasMedia ? 5 : 8, Math.ceil(sourceText.length / 38));
+    const mediaHeight = isYouTubePost ? 310 : hasMedia ? 250 : 0;
+    const height = 118 + lines * 21 + mediaHeight;
     let best = 0;
     for (let i = 1; i < 4; i++) {
       if (heights[i] < heights[best]) best = i;
@@ -87,12 +91,33 @@ function ProfilePostCard({
   creator,
   account,
   asOf,
+  platform,
 }: {
   post: ProfilePost;
   creator: ProfileCreator;
   account: ProfileAccount;
   asOf: string | null;
+  platform: string;
 }) {
+  if ((post.platform ?? platform) === "youtube") {
+    return (
+      <YouTubeVideoCard
+        post={post}
+        creator={{
+          name: creator.name,
+          handle: creator.handle,
+          avatarUrl: creator.avatarUrl,
+          verified: account.verified,
+          type: creator.type,
+        }}
+        asOfISO={asOf ?? new Date().toISOString()}
+        postHref={`/discover?post=${encodeURIComponent(post.id)}`}
+        showSave={false}
+        showCreatorLinks={false}
+        showPlatform={false}
+      />
+    );
+  }
   const media = mediaItem(post.media);
   const pct = topPercentileLabel(post.percentile);
   const showRatio = post.multiple !== null && post.multiple >= 1.5;
@@ -561,6 +586,7 @@ export function CreatorProfile({
                     creator={creator}
                     account={account}
                     asOf={asOf}
+                    platform={platform}
                   />
                 ))}
               </div>
@@ -614,7 +640,13 @@ export function CreatorProfile({
                 {sortedAllPosts.map((post) => {
                   const pct = topPercentileLabel(post.percentile);
                   const kindLabel =
-                    post.kind === "reply" ? "Reply" : post.kind === "quote" ? "Quote" : "Post";
+                    post.kind === "reply"
+                      ? "Reply"
+                      : post.kind === "quote"
+                        ? "Quote"
+                        : post.kind === "reel"
+                          ? "Short"
+                          : "Post";
                   const isBreakout = post.multiple !== null && post.multiple >= breakoutX;
                   return (
                     <tr
@@ -632,7 +664,7 @@ export function CreatorProfile({
                             style={{ color: "inherit", textDecoration: "none" }}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {post.text.replace(/\s+/g, " ").slice(0, 170)}
+                            {(post.title || post.text).replace(/\s+/g, " ").slice(0, 170)}
                           </Link>
                           <span className="tbl-meta">
                             {kindLabel}

@@ -18,40 +18,14 @@ import type { AdapterContext, NormalizedDatasetItem, PlatformAdapter } from "./t
 
 import type { NormalizedMedia } from "./types";
 import { parseDurationSeconds } from "@/lib/youtube/duration";
-import { youtubeThumbnailUrl } from "@/lib/youtube/rss";
+import {
+  extractYouTubeVideoId,
+  isYouTubeShort,
+  resolveYouTubeThumbnailUrl,
+  sanitizeYouTubeImageUrl,
+} from "@/lib/youtube/video";
 
-function isYouTubePageUrl(value: string): boolean {
-  if (/youtube\.com\/watch\?v=|youtu\.be\//i.test(value)) return true;
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase().replace(/^www\./, "");
-    const path = url.pathname.toLowerCase();
-    if (host === "youtu.be" || host.endsWith(".youtu.be")) return true;
-    if (host === "youtube.com" || host.endsWith(".youtube.com")) {
-      return (
-        path === "/watch" ||
-        path.startsWith("/shorts") ||
-        path.startsWith("/live") ||
-        path.startsWith("/embed") ||
-        path.startsWith("/playlist") ||
-        path.startsWith("/results")
-      );
-    }
-  } catch {
-    return true;
-  }
-  return false;
-}
-
-/** Reject page URLs (watch?v=, youtu.be/…) so they are never used as an <img src>. */
-export function sanitizeYouTubeImageUrl(value: string | null | undefined): string | null {
-  const raw = (value ?? "").trim();
-  if (!raw) return null;
-  if (raw.startsWith("data:image/")) return raw;
-  if (isYouTubePageUrl(raw)) return null;
-  if (!/^https?:\/\//i.test(raw)) return null;
-  return raw;
-}
+export { sanitizeYouTubeImageUrl };
 
 const metadata = PLATFORMS.youtube;
 const ACTOR_PRIMARY = metadata.actor;
@@ -80,7 +54,18 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     rec(raw.channel_info) ??
     {};
 
-  const id = firstString(raw.id, raw.videoId, raw.video_id, raw.shortId, raw.youtubeId, raw.videoID);
+  const rawId = firstString(raw.id, raw.videoId, raw.video_id, raw.shortId, raw.youtubeId, raw.videoID);
+  const urlCandidateRaw = firstString(
+    raw.videoUrl,
+    raw.video_url,
+    raw.url,
+    raw.link,
+    raw.watchUrl,
+    raw.embedUrl,
+  );
+  const id = rawId
+    ? (extractYouTubeVideoId(rawId) ?? rawId)
+    : extractYouTubeVideoId(urlCandidateRaw);
   if (!id) return null;
 
   const directHandle = firstString(
@@ -184,16 +169,13 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   }
 
   const url =
-    firstString(raw.videoUrl, raw.video_url, raw.url, raw.link, raw.watchUrl, raw.embedUrl) ??
-    `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+    urlCandidateRaw ?? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
   const typeRaw = (firstString(raw.type, raw.videoType, raw.video_type) ?? "").toLowerCase();
   const mediaKindRaw = (firstString(raw.mediaKind, raw.media_kind) ?? "").toLowerCase();
   const isShort =
+    isYouTubeShort({ url, title, mediaKind: mediaKindRaw }) ||
     typeRaw.includes("shorts") ||
-    mediaKindRaw === "short" ||
-    /\/shorts\//i.test(url) ||
-    firstBoolean(raw.isShort, raw.is_short) ||
-    /#shorts\b/i.test(title);
+    firstBoolean(raw.isShort, raw.is_short);
   const kind = isShort ? "reel" : normalizeKind(raw, "youtube");
   const mediaKind = isShort ? ("short" as const) : ("video" as const);
 
@@ -208,24 +190,25 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     pick(raw, "thumbnail.url"),
     pick(raw, "snippet.thumbnails.high.url"),
   );
-  const thumbnailUrl =
-    sanitizeYouTubeImageUrl(rawThumbnailUrl) ?? youtubeThumbnailUrl(id, "hqdefault");
-  const media: NormalizedMedia | undefined = thumbnailUrl
-    ? {
+  const thumbnailUrl = resolveYouTubeThumbnailUrl({
+    videoId: id,
+    thumbnailUrl: rawThumbnailUrl,
+    url,
+  });
+  const media: NormalizedMedia = {
+    type: "video" as const,
+    src: thumbnailUrl,
+    url,
+    thumbnailUrl,
+    items: [
+      {
         type: "video" as const,
         src: thumbnailUrl,
         url,
         thumbnailUrl,
-        items: [
-          {
-            type: "video" as const,
-            src: thumbnailUrl,
-            url,
-            thumbnailUrl,
-          },
-        ],
-      }
-    : undefined;
+      },
+    ],
+  };
 
   const latest = rec(raw.latestMetadata) ?? rec(raw.latest_metadata) ?? {};
   const metrics = emptyMetrics();
