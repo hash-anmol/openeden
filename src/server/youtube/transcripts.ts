@@ -67,6 +67,7 @@ interface PostRow {
   id: string;
   platform: string;
   platformPostId: string;
+  kind: string;
   title: string | null;
   text: string;
   url: string | null;
@@ -114,7 +115,7 @@ function mapTranscriptRow(row: Record<string, unknown>): TranscriptRecord {
 
 async function loadPost(postId: string): Promise<PostRow | null> {
   const res = await pool.query(
-    `select id, platform, platform_post_id, title, text, url
+    `select id, platform, platform_post_id, kind, title, text, url
        from posts
       where id = $1
       limit 1`,
@@ -126,6 +127,7 @@ async function loadPost(postId: string): Promise<PostRow | null> {
     id: String(row.id),
     platform: String(row.platform),
     platformPostId: String(row.platform_post_id),
+    kind: String(row.kind ?? "post"),
     title: row.title ? String(row.title) : null,
     text: String(row.text ?? ""),
     url: row.url ? String(row.url) : null,
@@ -674,10 +676,13 @@ export async function fetchPostTranscript(input: {
   if (!post) {
     throw new TranscriptServiceError("POST_NOT_FOUND", "Post not found.", 404);
   }
-  if (post.platform !== "youtube") {
+  const isYouTube = post.platform === "youtube";
+  const isInstagramReel =
+    post.platform === "instagram" && post.kind.toLowerCase() === "reel";
+  if (!isYouTube && !isInstagramReel) {
     throw new TranscriptServiceError(
       "UNSUPPORTED_PLATFORM",
-      "On-demand transcripts are only available for YouTube posts.",
+      "On-demand transcripts are only available for YouTube posts and Instagram Reels.",
       400,
     );
   }
@@ -686,6 +691,32 @@ export async function fetchPostTranscript(input: {
   const cached = await getCachedTranscript(post.id);
   if (cached && cached.fullText.trim()) {
     return { transcript: cached, cached: true, demo: runtime.demoMode };
+  }
+
+  if (isInstagramReel) {
+    if (!runtime.demoMode) {
+      throw new TranscriptServiceError(
+        "UNSUPPORTED_PLATFORM",
+        "On-demand transcripts for Instagram Reels are available in demo mode or from cached captures.",
+        400,
+      );
+    }
+    const demo = buildDemoTranscript({
+      postId: post.id,
+      title: post.text?.trim().slice(0, 90) || post.title,
+      text: post.text,
+    });
+    const saved = await saveTranscriptRow({
+      postId: post.id,
+      source: "apify",
+      language: demo.language,
+      fullText: demo.fullText,
+      segments: demo.segments,
+      costUsd: 0,
+      error: null,
+      now,
+    });
+    return { transcript: saved, cached: false, demo: true };
   }
 
   if (runtime.demoMode) {

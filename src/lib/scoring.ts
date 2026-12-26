@@ -105,6 +105,27 @@ export function primaryMetric(post: MetricInput): { metric: string; value: numbe
   return { metric: "views", value: post.views ?? post.likes ?? null };
 }
 
+export function baselineMetricLabel(
+  post: Pick<MetricInput, "platform" | "kind" | "media">,
+): string {
+  const platform = (post.platform || "").toLowerCase();
+  if (platform === "linkedin") return "likes + comments";
+  if (platform === "instagram") {
+    const mediaRecord =
+      typeof post.media === "object" && post.media !== null
+        ? (post.media as Record<string, unknown>)
+        : null;
+    const mediaType = mediaRecord?.type;
+    const variant = mediaRecord?.variant;
+    const isReel = post.kind === "reel" || mediaType === "video" || variant === "reel";
+    return isReel ? "views" : "likes";
+  }
+  return "views";
+}
+
+export const outlierMetricLabel = baselineMetricLabel;
+export const metricLabelForPost = baselineMetricLabel;
+
 export function selectBaselinePosts(
   posts: BaselinePost[],
   asOf: Date = new Date(),

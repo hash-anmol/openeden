@@ -46,6 +46,79 @@ export interface ScoreComputation {
   accountMedians: Map<string, { medianViews: number | null; maxViews: number | null; medianLikes: number | null }>;
 }
 
+export type BaselineMediaCluster = "video" | "image";
+
+export function postIsVideoMedia(
+  post: Pick<FeedPostRow, "kind" | "media">,
+): boolean {
+  if ((post.kind ?? "").toLowerCase() === "reel") return true;
+  const media = post.media;
+  if (!media || typeof media !== "object") return false;
+  const hasVideoType = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    const record = value as Record<string, unknown>;
+    if (record.type === "video") return true;
+    if (Array.isArray(record.items)) {
+      return record.items.some((item) => {
+        if (!item || typeof item !== "object") return false;
+        return (item as Record<string, unknown>).type === "video";
+      });
+    }
+    return false;
+  };
+  if (Array.isArray(media)) return media.some(hasVideoType);
+  return hasVideoType(media);
+}
+
+export function baselineMediaCluster(
+  post: Pick<FeedPostRow, "kind" | "media">,
+): BaselineMediaCluster {
+  return postIsVideoMedia(post) ? "video" : "image";
+}
+
+/**
+ * Baseline group key segment for a post. Returns null for reposts on
+ * LinkedIn/X so they never distort creator original-post baselines.
+ * Video and image/static posts get separate baselines.
+ */
+export function baselineGroupKind(
+  post: Pick<FeedPostRow, "platform" | "kind" | "media">,
+): string | null {
+  const platform = (post.platform ?? "").toLowerCase();
+  const kind = (post.kind ?? "post").toLowerCase();
+  if (kind === "repost" && (platform === "linkedin" || platform === "x" || platform === "twitter")) {
+    return null;
+  }
+  return `${kind}:${baselineMediaCluster(post)}`;
+}
+
+interface BaselineGroup {
+  accountId: string;
+  kind: string;
+  rows: FeedPostRow[];
+}
+
+function groupPostsForBaselines(allPosts: FeedPostRow[]): Map<string, BaselineGroup> {
+  const groups = new Map<string, BaselineGroup>();
+  for (const p of allPosts) {
+    if (!p.accountId) continue;
+    const groupKind = baselineGroupKind(p);
+    if (!groupKind) continue;
+    const key = `${p.accountId}:${groupKind}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(p);
+    } else {
+      groups.set(key, {
+        accountId: p.accountId,
+        kind: groupKind,
+        rows: [p],
+      });
+    }
+  }
+  return groups;
+}
+
 /** Pure computation layer shared by DB recompute and unit tests. */
 export function computeScoresForPosts(allPosts: FeedPostRow[], rules: OutlierRules, asOf: Date): ScoreComputation {
   const cohortValues = new Map<string, number[]>();
@@ -59,21 +132,12 @@ export function computeScoresForPosts(allPosts: FeedPostRow[], rules: OutlierRul
   }
   for (const arr of cohortValues.values()) arr.sort((a, b) => a - b);
 
-  const baselineGroups = new Map<string, FeedPostRow[]>();
-  for (const p of allPosts) {
-    if (!p.accountId) continue;
-    const key = `${p.accountId}:${p.kind}`;
-    const arr = baselineGroups.get(key) ?? [];
-    arr.push(p);
-    baselineGroups.set(key, arr);
-  }
-
+  const baselineGroups = groupPostsForBaselines(allPosts);
   const baselines = new Map<string, BaselineRecord>();
-  for (const [key, rows] of baselineGroups) {
-    const [accountId, kind] = key.split(":");
-    const { metric } = primaryMetric(rows[0]);
-    const stats = computeBaseline(rows, rules, asOf);
-    const baselineId = `bl:${accountId}:${kind}:${metric}`;
+  for (const [key, group] of baselineGroups) {
+    const { metric } = primaryMetric(group.rows[0]);
+    const stats = computeBaseline(group.rows, rules, asOf);
+    const baselineId = `bl:${group.accountId}:${group.kind}:${metric}`;
     baselines.set(key, { id: baselineId, median: stats.median, eligible: stats.eligible });
     // stats are returned by caller via recompute (we keep only baseline info here)
     void stats;
@@ -101,7 +165,11 @@ export function computeScoresForPosts(allPosts: FeedPostRow[], rules: OutlierRul
   const scores: ComputedScore[] = [];
   for (const p of allPosts) {
     const { metric, value } = primaryMetric(p);
-    const baseline = p.accountId ? baselines.get(`${p.accountId}:${p.kind}`) : undefined;
+    const groupKind = baselineGroupKind(p);
+    const baseline =
+      p.accountId && groupKind
+        ? baselines.get(`${p.accountId}:${groupKind}`)
+        : undefined;
     const multiple =
       value !== null && baseline?.eligible && baseline.median > 0
         ? value / baseline.median
@@ -148,23 +216,15 @@ export async function recomputeWorkspaceScores(workspaceId?: string, opts?: { as
     .from(posts);
 
   // Baselines first (needs full per-post stats for p90 etc.)
-  const baselineGroups = new Map<string, FeedPostRow[]>();
-  for (const p of allPosts) {
-    if (!p.accountId) continue;
-    const key = `${p.accountId}:${p.kind}`;
-    const arr = baselineGroups.get(key) ?? [];
-    arr.push(p);
-    baselineGroups.set(key, arr);
-  }
+  const baselineGroups = groupPostsForBaselines(allPosts);
   const baselineRows: (typeof creatorBaselines.$inferInsert)[] = [];
-  for (const [key, rows] of baselineGroups) {
-    const [accountId, kind] = key.split(":");
-    const { metric } = primaryMetric(rows[0]);
-    const stats = computeBaseline(rows, rules, asOf);
+  for (const group of baselineGroups.values()) {
+    const { metric } = primaryMetric(group.rows[0]);
+    const stats = computeBaseline(group.rows, rules, asOf);
     baselineRows.push({
-      id: `bl:${accountId}:${kind}:${metric}`,
-      accountId,
-      kind,
+      id: `bl:${group.accountId}:${group.kind}:${metric}`,
+      accountId: group.accountId,
+      kind: group.kind,
       metric,
       sampleSize: stats.sampleSize,
       nonNullSamples: stats.nonNullSamples,

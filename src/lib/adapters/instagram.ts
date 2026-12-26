@@ -187,7 +187,11 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   }
   const media = buildPostMedia(
     mediaItems,
-    isCarousel ? { type: "carousel" } : isVideo ? { type: "video" } : undefined,
+    isCarousel
+      ? { type: "carousel" }
+      : isVideo
+        ? { type: "video", ...(isReel ? { variant: "reel" as const } : {}) }
+        : undefined,
   );
 
   const metrics = emptyMetrics();

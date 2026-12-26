@@ -436,7 +436,11 @@ export function collectMedia(
 
 export function buildPostMedia(
   items: NormalizedMediaItem[],
-  opts?: { type?: NormalizedMedia["type"] },
+  opts?: {
+    type?: NormalizedMedia["type"];
+    variant?: NormalizedMedia["variant"];
+    pageCount?: number;
+  },
 ): NormalizedMedia | null {
   if (!items.length) return null;
   const hasVideo = items.some((m) => m.type === "video");
@@ -462,6 +466,10 @@ export function buildPostMedia(
     url: url ?? null,
     thumbnailUrl: type === "video" ? (primary.thumbnailUrl ?? src) : null,
     items,
+    ...(opts?.variant ? { variant: opts.variant } : {}),
+    ...(typeof opts?.pageCount === "number" && Number.isFinite(opts.pageCount) && opts.pageCount > 0
+      ? { pageCount: Math.max(1, Math.floor(opts.pageCount)) }
+      : {}),
   };
 }
 

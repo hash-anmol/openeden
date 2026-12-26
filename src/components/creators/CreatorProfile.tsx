@@ -1,6 +1,5 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -36,6 +35,7 @@ import type {
 import { topPercentileLabel } from "@/lib/scoring";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
+import { SafeImage } from "@/components/discover/SafeImage";
 import { CreatorAvatar } from "./CreatorAvatar";
 import { BrandIcon, CreatorIcon, VerifiedBadge } from "./icons";
 import { TrackingFields } from "./TrackingFields";
@@ -144,7 +144,7 @@ function ProfilePostCard({
         <div className="post-text">{post.text}</div>
         {media ? (
           <div className="post-media">
-            <img src={media.src} alt="" loading="lazy" />
+            <SafeImage src={media.src} alt="" loading="lazy" />
             {media.type === "video" ? (
               <>
                 <div className="media-pill">Video</div>

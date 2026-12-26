@@ -60,9 +60,21 @@ export const DEFAULT_DISCOVER_PARAMS: DiscoverParams = {
   post: null,
 };
 
+export interface DiscoverMediaItem {
+  type?: string;
+  src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+}
+
 export interface DiscoverMedia {
   type?: string;
   src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+  items?: DiscoverMediaItem[];
+  variant?: string;
+  pageCount?: number;
 }
 
 export interface DiscoverCreator {

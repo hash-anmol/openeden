@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { DiscoverMeta, DiscoverPostDetail } from "@/lib/discover/types";
-import type { OutlierRules } from "@/lib/scoring";
+import { baselineMetricLabel, primaryMetric, type OutlierRules } from "@/lib/scoring";
 import {
   formatDateShort,
   formatInt,
@@ -22,7 +22,8 @@ import {
   youTubeEmbedUrl,
 } from "@/lib/youtube/video";
 import { PostText } from "@/components/discover/PostCard";
-import { MediaBlock } from "@/components/discover/MediaBlock";
+import { PostMediaViewer } from "@/components/discover/PostMediaViewer";
+import { AvatarImage } from "@/components/discover/SafeImage";
 import { SavePicker } from "@/components/discover/SavePicker";
 import { TranscriptPanel } from "@/components/discover/TranscriptPanel";
 import { YouTubeThumbnail } from "@/components/discover/YouTubeVideoCard";
@@ -124,8 +125,24 @@ export function PostDetailModal({
     rules,
     asOf,
   );
+  const metricLabel = baselineMetricLabel({
+    platform: detail.platform,
+    kind: detail.kind,
+    media: detail.media,
+  });
+  const primary = primaryMetric({
+    platform: detail.platform,
+    kind: detail.kind,
+    media: detail.media,
+    views: detail.views,
+    likes: detail.likes,
+    replies: detail.replies,
+    comments: detail.replies,
+  });
   const math = buildOutlierMath({
     views: detail.views,
+    value: primary.value,
+    metricLabel,
     multiple: detail.multiple,
     baseline: detail.baseline,
     percentile: detail.percentile,
@@ -133,7 +150,6 @@ export function PostDetailModal({
     fallbackMedian: creator.medianViews,
   });
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
-  const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
   const platformLabel = platformTooltip(detail.platform);
   const isYouTube = detail.platform === "youtube";
   const videoId = isYouTube
@@ -229,12 +245,13 @@ export function PostDetailModal({
                   aria-label={`Open ${creator.name} profile`}
                   tabIndex={-1}
                 >
-                  {creator.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img className="avatar lg" src={creator.avatarUrl} alt="" />
-                  ) : (
-                    <span className="avatar lg avatar-fallback">{initial}</span>
-                  )}
+                  <AvatarImage
+                    className="avatar lg"
+                    src={creator.avatarUrl}
+                    name={creator.name}
+                    handle={creator.handle}
+                    loading="eager"
+                  />
                 </Link>
                 <div>
                   <Link
@@ -325,9 +342,23 @@ export function PostDetailModal({
                 <>
                   <PostText text={detail.text} id="pd-text" />
 
-                  {detail.media ? (
+                  {detail.media ||
+                  (detail.platform === "instagram" && detail.kind === "reel") ? (
                     <div style={{ marginTop: 14 }}>
-                      <MediaBlock media={detail.media} />
+                      <PostMediaViewer
+                        key={detail.id}
+                        media={detail.media}
+                        platform={detail.platform}
+                        kind={detail.kind}
+                        postId={detail.id}
+                        sourceUrl={detail.url}
+                        title={
+                          detail.title?.trim() ||
+                          detail.text?.trim().slice(0, 80) ||
+                          null
+                        }
+                        onToast={onToast}
+                      />
                     </div>
                   ) : null}
                 </>
@@ -425,7 +456,7 @@ export function PostDetailModal({
                 <div className="ob-label">
                   {math.headline === "—"
                     ? "no eligible baseline"
-                    : "outlier multiple vs creator median"}
+                    : `outlier multiple vs creator median ${metricLabel}`}
                 </div>
                 <div className="ob-note">{math.formula}</div>
                 {math.detail ? <div className="ob-note">{math.detail}</div> : null}
@@ -452,12 +483,12 @@ export function PostDetailModal({
                 href={creatorHref}
                 style={{ display: "flex", alignItems: "center", gap: 9, color: "inherit" }}
               >
-                {creator.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img className="avatar sm" src={creator.avatarUrl} alt="" />
-                ) : (
-                  <span className="avatar sm avatar-fallback">{initial}</span>
-                )}
+                <AvatarImage
+                  className="avatar sm"
+                  src={creator.avatarUrl}
+                  name={creator.name}
+                  handle={creator.handle}
+                />
                 <span>
                   <span style={{ fontSize: 13.5, fontWeight: 650, display: "block" }}>
                     {creator.name}

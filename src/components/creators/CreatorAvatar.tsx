@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 import { useState } from "react";
+import { resolveMediaDisplayUrl } from "@/lib/media/urls";
 
 export function CreatorAvatar({
   src,
@@ -16,8 +17,9 @@ export function CreatorAvatar({
 }) {
   const [failed, setFailed] = useState(false);
   const cls = size === "md" ? "avatar" : `avatar ${size}`;
-  if (src && !failed) {
-    return <img className={cls} src={src} alt="" onError={() => setFailed(true)} />;
+  const resolved = resolveMediaDisplayUrl(src);
+  if (resolved && !failed) {
+    return <img className={cls} src={resolved} alt="" onError={() => setFailed(true)} />;
   }
   const letter =
     (name ?? handle ?? "?")

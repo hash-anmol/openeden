@@ -21,6 +21,7 @@ import {
   resolveYouTubeThumbnail,
   YOUTUBE_PLACEHOLDER_THUMBNAIL,
 } from "@/lib/youtube/video";
+import { AvatarImage } from "@/components/discover/SafeImage";
 import { BrandIcon, DIcon, VerifiedBadge } from "@/components/discover/icons";
 
 export function YouTubeThumbnail({
@@ -136,7 +137,6 @@ export function YouTubeVideoCard({
   onToggleSaved?: (postId: string, nextSaved: boolean) => void;
 }) {
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
-  const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
   const displayTitle = post.title?.trim() || "Untitled video";
   const isShort = isYouTubeShort({
     kind: post.kind,
@@ -160,10 +160,13 @@ export function YouTubeVideoCard({
   const pct = percentileLabel(post.percentile);
   const platformLabel = platformTooltip("youtube");
 
-  const avatar = creator.avatarUrl ? (
-    <img className="avatar" src={creator.avatarUrl} alt="" />
-  ) : (
-    <span className="avatar avatar-fallback">{initial}</span>
+  const avatar = (
+    <AvatarImage
+      className="avatar"
+      src={creator.avatarUrl}
+      name={creator.name}
+      handle={creator.handle}
+    />
   );
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
