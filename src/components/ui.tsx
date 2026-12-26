@@ -16,6 +16,10 @@ export function Icon({ name, size = 16 }: { name: string; size?: number }) {
     plus: '<path d="M12 5v14M5 12h14"/>',
     logout: '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
     chevronDown: '<path d="M6 9l6 6 6-6"/>',
+    key: '<circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4M15 8l2 2M18 5l2 2"/>',
+    shield: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/>',
   };
   return (
     <svg
