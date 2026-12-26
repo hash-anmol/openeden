@@ -50,6 +50,22 @@ const SEEDED_LIST_ORDER = new Map([
 
 const MAX_NAME_LENGTH = 80;
 const MAX_DESCRIPTION_LENGTH = 280;
+export const MAX_USER_NOTE_LENGTH = 2_000;
+
+export function validateUserNoteInput(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") {
+    throw new ListError("userNote must be a string.", 400);
+  }
+  if (raw.length > MAX_USER_NOTE_LENGTH) {
+    throw new ListError(
+      `userNote must be ${MAX_USER_NOTE_LENGTH} characters or fewer.`,
+      400,
+    );
+  }
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
 
 type ListRow = typeof lists.$inferSelect;
 
@@ -428,6 +444,109 @@ export async function getSavedPostIds(workspaceId: string): Promise<string[]> {
   return rows.map((row) => row.postId);
 }
 
+export async function getSavedPostsWithNotes(workspaceId: string): Promise<
+  Array<{ postId: string; userNote: string | null; createdAt: string }>
+> {
+  const rows = await db
+    .select({
+      postId: savedPosts.postId,
+      userNote: savedPosts.userNote,
+      createdAt: savedPosts.createdAt,
+    })
+    .from(savedPosts)
+    .where(eq(savedPosts.workspaceId, workspaceId))
+    .orderBy(desc(savedPosts.createdAt));
+  return rows.map((row) => ({
+    postId: row.postId,
+    userNote: row.userNote ?? null,
+    createdAt:
+      row.createdAt instanceof Date
+        ? row.createdAt.toISOString()
+        : new Date(row.createdAt).toISOString(),
+  }));
+}
+
+export async function getSavedPostNote(
+  workspaceId: string,
+  postIdRaw: string,
+): Promise<{ postId: string; saved: boolean; userNote: string | null }> {
+  const postId = postIdRaw.trim();
+  if (!postId) throw new ListError("postId is required.", 400);
+  const [row] = await db
+    .select({ postId: savedPosts.postId, userNote: savedPosts.userNote })
+    .from(savedPosts)
+    .where(and(eq(savedPosts.workspaceId, workspaceId), eq(savedPosts.postId, postId)))
+    .limit(1);
+  return {
+    postId,
+    saved: Boolean(row),
+    userNote: row?.userNote ?? null,
+  };
+}
+
+export async function updateSavedPostNote(
+  workspaceId: string,
+  postIdRaw: string,
+  rawNote: unknown,
+): Promise<{ ok: true; postId: string; userNote: string | null }> {
+  const postId = postIdRaw.trim();
+  if (!postId) throw new ListError("postId is required.", 400);
+  const userNote = validateUserNoteInput(rawNote);
+  const [updated] = await db
+    .update(savedPosts)
+    .set({ userNote })
+    .where(and(eq(savedPosts.workspaceId, workspaceId), eq(savedPosts.postId, postId)))
+    .returning({ postId: savedPosts.postId });
+  if (!updated) throw new ListError("Saved post not found.", 404);
+
+  const [savedList] = await db
+    .select({ id: lists.id })
+    .from(lists)
+    .where(and(eq(lists.workspaceId, workspaceId), eq(lists.id, "saved")))
+    .limit(1);
+  if (savedList) {
+    await db
+      .update(listPosts)
+      .set({ userNote })
+      .where(and(eq(listPosts.listId, savedList.id), eq(listPosts.postId, postId)));
+  }
+  return { ok: true, postId, userNote };
+}
+
+export async function updateListItemNote(
+  workspaceId: string,
+  listId: string,
+  postIdRaw: string,
+  rawNote: unknown,
+): Promise<{ ok: true; listId: string; postId: string; userNote: string | null }> {
+  const postId = postIdRaw.trim();
+  if (!postId) throw new ListError("postId is required.", 400);
+  const userNote = validateUserNoteInput(rawNote);
+  const row = await getListRow(workspaceId, listId);
+  if (!row) throw new ListError("List not found.", 404);
+  if (normalizeKind(row.kind) !== "posts") {
+    throw new ListError("Only post lists can have item notes.", 400);
+  }
+  const [updated] = await db
+    .update(listPosts)
+    .set({ userNote })
+    .where(and(eq(listPosts.listId, listId), eq(listPosts.postId, postId)))
+    .returning({ postId: listPosts.postId });
+  if (!updated) throw new ListError("List item not found.", 404);
+
+  if (isSavedList(row)) {
+    await db
+      .update(savedPosts)
+      .set({ userNote })
+      .where(and(eq(savedPosts.workspaceId, workspaceId), eq(savedPosts.postId, postId)));
+  }
+  await db
+    .update(lists)
+    .set({ updatedAt: new Date() })
+    .where(and(eq(lists.workspaceId, workspaceId), eq(lists.id, listId)));
+  return { ok: true, listId, postId, userNote };
+}
+
 export async function addSavedPost(
   workspaceId: string,
   postIdRaw: string,
@@ -686,6 +805,8 @@ export async function getListDetail(
       quotes: posts.quotes,
       bookmarks: posts.bookmarks,
       media: posts.media,
+      listUserNote: listPosts.userNote,
+      savedUserNote: savedPosts.userNote,
       creatorId: posts.creatorId,
       fallbackCreatorName: posts.creatorName,
       creatorName: creators.name,
@@ -704,6 +825,10 @@ export async function getListDetail(
     .leftJoin(creators, eq(posts.creatorId, creators.id))
     .leftJoin(creatorPlatformAccounts, eq(posts.accountId, creatorPlatformAccounts.id))
     .leftJoin(postScores, eq(postScores.postId, posts.id))
+    .leftJoin(
+      savedPosts,
+      and(eq(savedPosts.postId, posts.id), eq(savedPosts.workspaceId, workspaceId)),
+    )
     .where(eq(listPosts.listId, id))
     .orderBy(desc(listPosts.addedAt));
 
@@ -751,6 +876,7 @@ export async function getListDetail(
       medianViews: p.medianViews,
       multiple,
       percentile,
+      userNote: p.listUserNote ?? p.savedUserNote ?? null,
       tags: [],
       _metric: p.positiveMetric,
     });

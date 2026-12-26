@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { BrandIcon, CreatorIcon } from "./icons";
 import { PLATFORMS, PLATFORM_ORDER, type Platform } from "@/lib/adapters/registry";
 import {
@@ -9,8 +9,51 @@ import {
   looksLikeProfileUrl,
   normalizeCreatorHandle,
 } from "@/lib/creators/handle";
+import {
+  BULK_STATUS_LABELS,
+  MAX_BULK_IMPORT_LINES,
+  parseBulkCreatorInput,
+} from "@/lib/creators/bulk-parse";
 import type { TagSelection, TagSummary } from "@/lib/tags";
 import { TagPicker, tagsPayloadFromSelections } from "@/components/tags/TagPicker";
+
+type AddMode = "single" | "bulk";
+
+interface BulkRowView {
+  lineNumber: number;
+  raw?: string;
+  platform?: string | null;
+  platformLabel?: string | null;
+  handle?: string | null;
+  profileUrl?: string | null;
+  status: string;
+  statusLabel?: string | null;
+  error?: string | null;
+  duplicateOf?: number | null;
+  outcome?: "created" | "skipped" | "failed" | "ready";
+  creatorId?: string;
+  warning?: string | null;
+}
+
+interface BulkCountsView {
+  total?: number;
+  ready?: number;
+  alreadyTracked?: number;
+  duplicate?: number;
+  invalid?: number;
+  created?: number;
+  skipped?: number;
+  failed?: number;
+}
+
+interface BulkResponse {
+  ok?: boolean;
+  dryRun?: boolean;
+  error?: string;
+  rows?: BulkRowView[];
+  counts?: BulkCountsView;
+  readyCount?: number;
+}
 
 export function AddCreatorModal({
   creatorTypes: _legacyCreatorTypes,
@@ -47,12 +90,26 @@ export function AddCreatorModal({
     batchCount?: number;
     startsInSeconds?: number;
   } | null>(null);
+  const [mode, setMode] = useState<AddMode>("single");
+  const [bulkText, setBulkText] = useState("");
+  const [bulkRows, setBulkRows] = useState<BulkRowView[]>([]);
+  const [bulkCounts, setBulkCounts] = useState<BulkCountsView | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkPreviewed, setBulkPreviewed] = useState(false);
+  const [bulkResult, setBulkResult] = useState<BulkResponse | null>(null);
+  const [bulkLists, setBulkLists] = useState<{ id: string; name: string; kind: string }[]>([]);
+  const [bulkListId, setBulkListId] = useState("");
 
   const meta = PLATFORMS[platform];
   const detectedPlatform = detectPlatformFromInput(input);
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
+    if (mode === "bulk") {
+      void previewBulk();
+      return;
+    }
     if (saving) return;
     const parsed = normalizeCreatorHandle(platform, input);
     if (!parsed.ok) {
@@ -126,6 +183,141 @@ export function AddCreatorModal({
     }
   }
 
+  useEffect(() => {
+    if (mode !== "bulk") return;
+    let cancelled = false;
+    fetch("/api/lists", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { lists: [] }))
+      .then((data: { lists?: Array<{ id?: string; name?: string; kind?: string }> }) => {
+        if (cancelled) return;
+        const lists = Array.isArray(data.lists)
+          ? data.lists
+              .filter((item) => item.id && item.name && item.kind === "creators")
+              .map((item) => ({
+                id: String(item.id),
+                name: String(item.name),
+                kind: String(item.kind),
+              }))
+          : [];
+        setBulkLists(lists);
+      })
+      .catch(() => {
+        if (!cancelled) setBulkLists([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  const localBulkPreview = useMemo(
+    () => parseBulkCreatorInput(bulkText, { defaultPlatform: platform }),
+    [bulkText, platform],
+  );
+
+  function resetBulkPreview() {
+    setBulkRows([]);
+    setBulkCounts(null);
+    setBulkPreviewed(false);
+    setBulkResult(null);
+    setBulkError(null);
+  }
+
+  function bulkRequestBody() {
+    const tags = tagsPayloadFromSelections(tagSelections);
+    return {
+      text: bulkText,
+      defaultPlatform: platform,
+      ...tags,
+      listId: bulkListId || undefined,
+      track,
+      autoScrape: false,
+      syncMetadata: false,
+      includeReplies,
+      includeReposts,
+    };
+  }
+
+  async function previewBulk() {
+    if (bulkBusy) return;
+    if (!bulkText.trim()) {
+      setBulkError("Paste at least one creator URL or handle.");
+      return;
+    }
+    setBulkBusy(true);
+    setBulkError(null);
+    setBulkResult(null);
+    try {
+      const res = await fetch("/api/creators/bulk?dryRun=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bulkRequestBody()),
+      });
+      const data = (await res.json().catch(() => ({}))) as BulkResponse;
+      if (!res.ok) {
+        setBulkError(data.error ?? "Could not preview imports.");
+        setBulkRows([]);
+        setBulkCounts(null);
+        setBulkPreviewed(false);
+        return;
+      }
+      setBulkRows(data.rows ?? []);
+      setBulkCounts(data.counts ?? null);
+      setBulkPreviewed(true);
+    } catch {
+      const fallback = localBulkPreview;
+      if (fallback.tooMany || fallback.total === 0) {
+        setBulkError(fallback.error ?? "Could not preview imports.");
+        setBulkRows([]);
+        setBulkCounts(null);
+        setBulkPreviewed(false);
+      } else {
+        setBulkRows(
+          fallback.rows.map((row) => ({
+            ...row,
+            statusLabel: row.statusLabel ?? BULK_STATUS_LABELS[row.status],
+          })),
+        );
+        setBulkCounts({
+          total: fallback.rows.length,
+          ready: fallback.readyCount,
+          alreadyTracked: fallback.alreadyTrackedCount,
+          duplicate: fallback.duplicateCount,
+          invalid: fallback.invalidCount,
+        });
+        setBulkPreviewed(true);
+        setBulkError("Previewed locally — server check unavailable.");
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function submitBulk() {
+    if (bulkBusy) return;
+    setBulkBusy(true);
+    setBulkError(null);
+    try {
+      const res = await fetch("/api/creators/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bulkRequestBody()),
+      });
+      const data = (await res.json().catch(() => ({}))) as BulkResponse;
+      if (!res.ok) {
+        setBulkError(data.error ?? "Could not import creators.");
+        return;
+      }
+      setBulkResult(data);
+      setBulkRows(data.rows ?? []);
+      setBulkCounts(data.counts ?? null);
+      setBulkPreviewed(true);
+    } catch {
+      setBulkError("Could not reach the server. Try again.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   function resetForAnother() {
     setCreated(null);
     setInput("");
@@ -133,6 +325,9 @@ export function AddCreatorModal({
     setError(null);
     setDuplicateHandle(null);
     setSaving(false);
+    resetBulkPreview();
+    setBulkText("");
+    setBulkListId("");
   }
 
   return (
@@ -206,7 +401,9 @@ export function AddCreatorModal({
             <div>
               <h2 className="modal-title">Add creator</h2>
               <div className="modal-sub">
-                Track a creator on {meta.name}. Their posts join the next scrape.
+                {mode === "bulk"
+                  ? "Paste mixed creator URLs or handles (one per line, up to 50) and preview before importing."
+                  : `Track a creator on ${meta.name}. Their posts join the next scrape.`}
               </div>
             </div>
             <button type="button" className="close-x" aria-label="Close" onClick={onClose}>
@@ -214,6 +411,190 @@ export function AddCreatorModal({
             </button>
           </div>
           <div className="modal-body">
+            <div className="add-mode-tabs" role="tablist" aria-label="Add creator mode">
+              <button
+                type="button"
+                role="tab"
+                id="add-mode-single"
+                aria-selected={mode === "single"}
+                className={`add-mode-tab ${mode === "single" ? "active" : ""}`.trim()}
+                onClick={() => {
+                  setMode("single");
+                  setError(null);
+                }}
+              >
+                Single
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="add-mode-bulk"
+                aria-selected={mode === "bulk"}
+                className={`add-mode-tab ${mode === "bulk" ? "active" : ""}`.trim()}
+                onClick={() => {
+                  setMode("bulk");
+                  setError(null);
+                }}
+              >
+                Bulk import
+              </button>
+            </div>
+            {mode === "bulk" ? (
+              <>
+                <div className="field-block">
+                  <label htmlFor="bulk-input">Bulk URLs or handles (one per line)</label>
+                  <textarea
+                    className="text-input bulk-input"
+                    id="bulk-input"
+                    value={bulkText}
+                    onChange={(e) => {
+                      setBulkText(e.target.value);
+                      resetBulkPreview();
+                    }}
+                    rows={6}
+                    placeholder={"https://x.com/dannichen\nhttps://www.youtube.com/@Apify\nhttps://www.linkedin.com/in/maya-chen\ninstagram.com/creator\nhttps://newsletter.substack.com\n@handle (uses the selected platform)"}
+                    spellCheck={false}
+                    autoFocus
+                  />
+                  <div className="help-line">
+                    Mixed X, YouTube, LinkedIn, Instagram and Substack URLs or handles. Blank
+                    lines and # comments are ignored. Up to {MAX_BULK_IMPORT_LINES} lines; prefix
+                    ambiguous handles with platform: (for example youtube:@channel).
+                  </div>
+                  <div className="help-line" id="bulk-line-count">
+                    {localBulkPreview.total} line{localBulkPreview.total === 1 ? "" : "s"} detected
+                    {localBulkPreview.total > MAX_BULK_IMPORT_LINES
+                      ? ` · over the ${MAX_BULK_IMPORT_LINES}-line cap`
+                      : ""}
+                  </div>
+                </div>
+
+                <div className="field-block">
+                  <label>Default platform for plain handles</label>
+                  <div className="choice-row" id="bulk-platform-row">
+                    {PLATFORM_ORDER.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`choice-btn ${platform === key ? "active" : ""}`}
+                        id={`bulk-platform-${key}`}
+                        aria-pressed={platform === key}
+                        onClick={() => {
+                          setPlatform(key);
+                          resetBulkPreview();
+                        }}
+                      >
+                        <BrandIcon platform={key} size={13} /> {PLATFORMS[key].name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="field-block">
+                  <label htmlFor="bulk-tags">Tags (optional for every imported creator)</label>
+                  <TagPicker
+                    id="bulk-tags"
+                    value={tagSelections}
+                    onChange={setTagSelections}
+                    options={tagOptions}
+                    placeholder="Type a tag and press Enter to create…"
+                    ariaLabel="Bulk creator tags"
+                  />
+                </div>
+
+                <div className="field-block">
+                  <label htmlFor="bulk-target-list">Add to list (optional)</label>
+                  <select
+                    className="text-input"
+                    id="bulk-target-list"
+                    value={bulkListId}
+                    onChange={(e) => {
+                      setBulkListId(e.target.value);
+                      resetBulkPreview();
+                    }}
+                  >
+                    <option value="">No list</option>
+                    {bulkLists.map((list) => (
+                      <option key={list.id} value={list.id}>
+                        {list.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {bulkError ? (
+                  <div className="validation" role="alert" id="bulk-error">
+                    <CreatorIcon name="alert" size={14} />
+                    <span>{bulkError}</span>
+                  </div>
+                ) : null}
+
+                {bulkRows.length > 0 ? (
+                  <div className="bulk-preview" id="bulk-preview">
+                    <div className="bulk-preview-head">
+                      <span>Dry-run preview</span>
+                      <span>
+                        Ready {bulkCounts?.ready ?? 0} · Already tracked{" "}
+                        {bulkCounts?.alreadyTracked ?? 0} · Duplicate {bulkCounts?.duplicate ?? 0}{" "}
+                        · Invalid {bulkCounts?.invalid ?? 0}
+                      </span>
+                    </div>
+                    <div className="bulk-preview-scroll">
+                      <table className="tbl bulk-preview-table">
+                        <thead>
+                          <tr>
+                            <th>Line</th>
+                            <th>Platform</th>
+                            <th>Handle / URL</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bulkRows.map((row) => {
+                            const statusLabel =
+                              row.outcome === "created"
+                                ? "Created"
+                                : row.outcome === "skipped" && row.status === "ready"
+                                  ? "Skipped"
+                                  : row.outcome === "failed" && row.status !== "invalid"
+                                    ? "Failed"
+                                    : row.statusLabel ?? BULK_STATUS_LABELS[row.status as keyof typeof BULK_STATUS_LABELS] ?? row.status;
+                            return (
+                              <tr key={`${row.lineNumber}-${row.raw ?? row.handle ?? ""}`}>
+                                <td>{row.lineNumber}</td>
+                                <td>{row.platformLabel ?? row.platform ?? "—"}</td>
+                                <td>
+                                  {row.handle ? `@${row.handle}` : row.raw ?? "—"}
+                                  {row.profileUrl ? (
+                                    <span className="bulk-preview-url">{row.profileUrl}</span>
+                                  ) : null}
+                                </td>
+                                <td>
+                                  <span className={`bulk-status bulk-status-${row.status}`}>
+                                    {statusLabel}
+                                  </span>
+                                  {row.error ? (
+                                    <span className="bulk-preview-error">{row.error}</span>
+                                  ) : null}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+
+                {bulkResult && !bulkResult.dryRun ? (
+                  <div className="help-line" id="bulk-result" role="status">
+                    Imported {bulkResult.counts?.created ?? 0} · Skipped{" "}
+                    {bulkResult.counts?.skipped ?? 0} · Failed {bulkResult.counts?.failed ?? 0}.
+                  </div>
+                ) : null}
+              </>
+            ) : (
+            <>
             <div className="field-block">
               <label htmlFor="add-handle">{meta.name} handle or profile URL</label>
               <input
@@ -421,16 +802,66 @@ export function AddCreatorModal({
                 </span>
               </div>
             ) : null}
+            </>
+            )}
           </div>
           <div className="modal-foot">
             <div className="mf-right">
-              <button type="button" className="btn" onClick={onClose} disabled={saving}>
+              <button type="button" className="btn" onClick={onClose} disabled={saving || bulkBusy}>
                 Cancel
               </button>
-              <button type="submit" className="btn primary" id="add-creator-submit" disabled={saving}>
-                <CreatorIcon name={saving ? "refresh" : "plus"} size={16} />
-                {saving ? "Adding…" : "Add creator"}
-              </button>
+              {mode === "bulk" ? (
+                bulkResult && !bulkResult.dryRun ? (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    id="bulk-done"
+                    onClick={() => {
+                      const firstCreated = bulkRows.find((row) => row.outcome === "created" && row.handle);
+                      if (firstCreated?.handle) onCreated(firstCreated.handle);
+                      else onClose();
+                    }}
+                  >
+                    Done
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      id="bulk-preview-btn"
+                      onClick={() => void previewBulk()}
+                      disabled={bulkBusy || !bulkText.trim()}
+                    >
+                      {bulkBusy ? "Checking…" : "Preview import"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      id="bulk-import-submit"
+                      onClick={() => void submitBulk()}
+                      disabled={
+                        bulkBusy ||
+                        !bulkPreviewed ||
+                        (bulkCounts?.ready ?? 0) <= 0 ||
+                        Boolean(bulkError && bulkError.includes("unavailable"))
+                      }
+                    >
+                      <CreatorIcon name={bulkBusy ? "refresh" : "plus"} size={16} />
+                      {bulkBusy
+                        ? "Importing…"
+                        : `Import ${bulkCounts?.ready ?? 0} creator${
+                            (bulkCounts?.ready ?? 0) === 1 ? "" : "s"
+                          }`}
+                    </button>
+                  </>
+                )
+              ) : (
+                <button type="submit" className="btn primary" id="add-creator-submit" disabled={saving}>
+                  <CreatorIcon name={saving ? "refresh" : "plus"} size={16} />
+                  {saving ? "Adding…" : "Add creator"}
+                </button>
+              )}
             </div>
           </div>
         </form>

@@ -9,6 +9,7 @@ import {
   mediaSummary,
   percentileLabel,
 } from "@/lib/discover/format";
+import { isYouTubeShort } from "@/lib/youtube/video";
 import {
   itemMatchesTagTokens,
   normalizeTagMatchMode,
@@ -44,6 +45,7 @@ export const FORMAT_LABELS: Record<DiscoverFormat, string> = {
   media: "With media",
   video: "Videos only",
   text: "Text only",
+  reel: "Shorts only",
 };
 
 export const FORMAT_CHIP_LABELS: Record<DiscoverFormat, string> = {
@@ -51,7 +53,23 @@ export const FORMAT_CHIP_LABELS: Record<DiscoverFormat, string> = {
   media: "With media",
   video: "Videos",
   text: "Text only",
+  reel: "Shorts",
 };
+
+export interface FollowersRange {
+  id: string;
+  label: string;
+  min: number | null;
+  max: number | null;
+}
+
+/** Audience-size bucket presets shared by the filter popover and tests. */
+export const FOLLOWERS_RANGES: readonly FollowersRange[] = [
+  { id: "under-10k", label: "<10K", min: null, max: 9_999 },
+  { id: "10k-50k", label: "10K\u201350K", min: 10_000, max: 49_999 },
+  { id: "50k-250k", label: "50K\u2013250K", min: 50_000, max: 249_999 },
+  { id: "250k-plus", label: "250K+", min: 250_000, max: null },
+];
 
 export const SORT_LABELS: Record<DiscoverSort, string> = {
   outlier: "Outlier score",
@@ -84,9 +102,9 @@ const CATEGORY_VALUES = new Set<DiscoverCategory>([
   "greats",
   "saved",
 ]);
-const FORMAT_VALUES = new Set<DiscoverFormat>(["all", "media", "video", "text"]);
+const FORMAT_VALUES = new Set<DiscoverFormat>(["all", "media", "video", "text", "reel"]);
 const SORT_VALUES = new Set<DiscoverSort>(["outlier", "views", "likes", "newest"]);
-const LAYOUT_VALUES = new Set<DiscoverLayout>(["masonry", "list"]);
+const LAYOUT_VALUES = new Set<DiscoverLayout>(["masonry", "list", "packaging"]);
 
 const ALIAS_CATEGORY: Record<string, DiscoverCategory> = {
   all: "all",
@@ -149,10 +167,22 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
     : "all";
 
   const rawFormat = readString(input, "format") ?? readString(input, "media");
+  const rawFormatKey = (rawFormat ?? "").trim().toLowerCase();
+  const formatAlias: Record<string, DiscoverFormat> = {
+    short: "reel",
+    shorts: "reel",
+    reels: "reel",
+    videos: "video",
+    video: "video",
+    text: "text",
+    texts: "text",
+    media: "media",
+    all: "all",
+  };
   const format = rawFormat
-    ? FORMAT_VALUES.has(rawFormat.trim().toLowerCase() as DiscoverFormat)
-      ? (rawFormat.trim().toLowerCase() as DiscoverFormat)
-      : "all"
+    ? FORMAT_VALUES.has(rawFormatKey as DiscoverFormat)
+      ? (rawFormatKey as DiscoverFormat)
+      : formatAlias[rawFormatKey] ?? "all"
     : "all";
 
   const rawSort = readString(input, "sort");
@@ -172,8 +202,12 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
   const qRaw = readString(input, "q") ?? "";
   const q = qRaw.trim().slice(0, 200);
 
-  const followersMinRaw = parsePositiveInt(readString(input, "followersMin"));
-  const followersMaxRaw = parsePositiveInt(readString(input, "followersMax"));
+  const followersMinRaw = parsePositiveInt(
+    readString(input, "minFollowers") ?? readString(input, "followersMin"),
+  );
+  const followersMaxRaw = parsePositiveInt(
+    readString(input, "maxFollowers") ?? readString(input, "followersMax"),
+  );
   const pctTopRaw = parsePositiveNumber(readString(input, "pctTop"));
   const pctTop =
     pctTopRaw !== null && pctTopRaw <= 100 ? pctTopRaw : null;
@@ -342,6 +376,7 @@ export interface DiscoverFilterablePost {
   shares?: number | null;
   saves?: number | null;
   media: unknown;
+  mediaKind?: string | null;
   postedAt: string | Date;
   multiple: number | null;
   percentile: number | null;
@@ -375,12 +410,40 @@ export function matchesSearchTokens(
   return tokens.every((token) => haystack.includes(token));
 }
 
-export function matchesPostFormat(post: Pick<DiscoverFilterablePost, "media">, format: DiscoverFormat): boolean {
+export function isShortFormPost(post: {
+  platform?: string | null;
+  kind?: string | null;
+  media?: unknown;
+  url?: string | null;
+  mediaKind?: string | null;
+  title?: string | null;
+}): boolean {
+  const kind = (post.kind ?? "").trim().toLowerCase();
+  if (kind === "reel" || kind === "short" || kind === "shorts") return true;
+  if ((post.platform ?? "").trim().toLowerCase() === "youtube") {
+    return isYouTubeShort({
+      kind: post.kind,
+      url: post.url,
+      mediaKind: post.mediaKind,
+      title: post.title,
+    });
+  }
+  return false;
+}
+
+export function matchesPostFormat(
+  post: Pick<DiscoverFilterablePost, "media"> &
+    Partial<Pick<DiscoverFilterablePost, "platform" | "kind" | "title" | "url" | "mediaKind">>,
+  format: DiscoverFormat,
+): boolean {
   const media = mediaSummary(post.media);
   if (format === "all") return true;
   if (format === "media") return media !== null;
-  if (format === "video") return media?.type === "video";
-  return media === null;
+  if (format === "video") return media?.type === "video" && !isShortFormPost(post);
+  if (format === "reel") {
+    return isShortFormPost(post) || (media?.type === "video" && post.kind === "reel");
+  }
+  return media === null && !isShortFormPost(post);
 }
 
 export function matchesDiscoverCategory(

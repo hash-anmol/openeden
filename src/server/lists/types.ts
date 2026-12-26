@@ -75,6 +75,7 @@ export interface ListPostView {
   medianViews: number | null;
   multiple: number | null;
   percentile: number | null;
+  userNote: string | null;
   tags: TagSummary[];
 }
 

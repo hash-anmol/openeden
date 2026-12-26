@@ -141,6 +141,36 @@ export async function addSavedPost(postId: string): Promise<void> {
   });
 }
 
+export interface SavedNoteResponse {
+  ok: boolean;
+  postId: string;
+  userNote: string | null;
+}
+
+export async function updateSavedPostNote(
+  postId: string,
+  userNote: string | null,
+): Promise<SavedNoteResponse> {
+  return (await requestJson("/api/saved-posts", {
+    method: "PATCH",
+    body: JSON.stringify({ postId, userNote }),
+  })) as SavedNoteResponse;
+}
+
+export async function updateListItemNote(
+  listId: string,
+  postId: string,
+  userNote: string | null,
+): Promise<SavedNoteResponse & { listId: string }> {
+  return (await requestJson(
+    `/api/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(postId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ userNote }),
+    },
+  )) as SavedNoteResponse & { listId: string };
+}
+
 export async function removeSavedPost(postId: string): Promise<void> {
   await requestJson(`/api/saved-posts?postId=${encodeURIComponent(postId)}`, {
     method: "DELETE",

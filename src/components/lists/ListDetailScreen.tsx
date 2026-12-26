@@ -15,6 +15,7 @@ import type {
   ListDetailView,
   ListPostView,
 } from "@/server/lists/types";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
 import {
@@ -213,6 +214,14 @@ function PostCard({
             ) : null}
           </span>
         </div>
+        <UserNoteEditor
+          postId={post.id}
+          initialNote={post.userNote}
+          variant="list"
+          listId={listId}
+          idPrefix={`list-note-${listId}-${post.id}`}
+          compact
+        />
       </article>
       <button
         className="btn xs remove-btn"
@@ -276,6 +285,14 @@ function PostsTable({
                       >
                         {truncateText(post.text, 160)}
                       </Link>
+                      <UserNoteEditor
+                        postId={post.id}
+                        initialNote={post.userNote}
+                        variant="list"
+                        listId={listId}
+                        idPrefix={`list-note-row-${listId}-${post.id}`}
+                        compact
+                      />
                     </div>
                   </td>
                   <td>

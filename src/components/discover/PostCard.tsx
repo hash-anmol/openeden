@@ -17,6 +17,7 @@ import {
 import { categoryFlagsForPost } from "@/lib/discover/filters";
 import { tagColorClass } from "@/lib/tags";
 import { MediaBlock } from "@/components/discover/MediaBlock";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
 import { platformTooltip } from "@/lib/discover/format";
 import {
@@ -59,6 +60,7 @@ export function PostCard({
   saving,
   onOpenPost,
   onToggleSaved,
+  onToast,
 }: {
   post: DiscoverPostView;
   rules: OutlierRules;
@@ -67,6 +69,7 @@ export function PostCard({
   saving: boolean;
   onOpenPost: (postId: string) => void;
   onToggleSaved: (postId: string, nextSaved: boolean) => void;
+  onToast?: (message: string) => void;
 }) {
   const creator = post.creator;
   if (post.platform === "youtube") {
@@ -81,8 +84,10 @@ export function PostCard({
         showSave
         showCreatorLinks
         showPlatform
+        userNote={post.userNote}
         onOpenPost={onOpenPost}
         onToggleSaved={onToggleSaved}
+        onToast={onToast}
       />
     );
   }
@@ -245,6 +250,16 @@ export function PostCard({
               </span>
             </span>
           </div>
+          {saved ? (
+            <UserNoteEditor
+              postId={post.id}
+              initialNote={post.userNote}
+              variant="saved"
+              idPrefix={`post-note-${post.id}`}
+              compact
+              onToast={onToast}
+            />
+          ) : null}
         </>
       ) : (
         <>
@@ -282,6 +297,16 @@ export function PostCard({
               ) : null}
             </span>
           </div>
+          {saved ? (
+            <UserNoteEditor
+              postId={post.id}
+              initialNote={post.userNote}
+              variant="saved"
+              idPrefix={`post-note-${post.id}`}
+              compact
+              onToast={onToast}
+            />
+          ) : null}
         </>
       )}
     </article>

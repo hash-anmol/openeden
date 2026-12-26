@@ -51,8 +51,6 @@ const POST_COLUMNS = `
   p.duration_seconds,
   p.media_kind,
   p.text,
-  p.title,
-  p.thumbnail_url,
   p.raw->>'subtitle' AS subtitle,
   p.raw->>'excerpt' AS excerpt,
   p.raw->>'author' AS author,
@@ -98,10 +96,17 @@ class ParamBag {
   }
 }
 
+const SHORT_FORM_SQL = `(p.kind = 'reel' OR p.media_kind = 'short' OR (p.platform = 'youtube' AND (COALESCE(p.url, '') ILIKE '%/shorts/%' OR lower(COALESCE(p.title, '')) LIKE '%#shorts%')))`;
+
 function formatCondition(format: DiscoverParams["format"]): string | null {
   if (format === "media") return "(p.media IS NOT NULL AND p.media::text <> 'null')";
-  if (format === "video") return "(p.media IS NOT NULL AND p.media->>'type' = 'video')";
-  if (format === "text") return "(p.media IS NULL OR p.media::text = 'null')";
+  if (format === "video") {
+    return `(p.media IS NOT NULL AND p.media->>'type' = 'video' AND NOT ${SHORT_FORM_SQL})`;
+  }
+  if (format === "reel") return SHORT_FORM_SQL;
+  if (format === "text") {
+    return `(p.media IS NULL OR p.media::text = 'null') AND NOT ${SHORT_FORM_SQL}`;
+  }
   return null;
 }
 
@@ -235,6 +240,7 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
     percentile: toNumber(row.percentile),
     eligible: Boolean(row.eligible),
     saved: savedSet.has(row.id),
+    userNote: null,
     tags: [],
     creator: {
       id: row.creator_id ?? null,
@@ -398,12 +404,20 @@ function buildFilterConditions(
   return conditions;
 }
 
-async function fetchSavedPostIds(workspaceId: string): Promise<string[]> {
-  const result = await pool.query<{ post_id: string }>(
-    `SELECT post_id FROM saved_posts WHERE workspace_id = $1 ORDER BY created_at DESC`,
+interface SavedPostNoteRow {
+  postId: string;
+  userNote: string | null;
+}
+
+async function fetchSavedPostRows(workspaceId: string): Promise<SavedPostNoteRow[]> {
+  const result = await pool.query<{ post_id: string; user_note: string | null }>(
+    `SELECT post_id, user_note FROM saved_posts WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspaceId],
   );
-  return result.rows.map((row) => row.post_id);
+  return result.rows.map((row) => ({
+    postId: row.post_id,
+    userNote: row.user_note ?? null,
+  }));
 }
 
 async function fetchStats(
@@ -566,14 +580,16 @@ export async function getDiscoverPageData(
         }
       : null;
 
-  const [savedPostIds, stats, platformFacets, filtered, detailRow] = await Promise.all([
-    fetchSavedPostIds(workspaceId),
+  const [savedRows, stats, platformFacets, filtered, detailRow] = await Promise.all([
+    fetchSavedPostRows(workspaceId),
     fetchStats(workspaceId, params, rules, asOf, tagFilter),
     fetchPlatformFacets(workspaceId, params, tagFilter),
     fetchFilteredPosts(workspaceId, params, rules, asOf, tagFilter),
     params.post ? fetchPostDetail(params.post) : Promise.resolve(null),
   ]);
 
+  const savedPostIds = savedRows.map((row) => row.postId);
+  const savedNoteMap = new Map(savedRows.map((row) => [row.postId, row.userNote]));
   const savedSet = new Set(savedPostIds);
   const rawRows = filtered.rows;
   const hasMore = rawRows.length > params.limit;
@@ -591,6 +607,7 @@ export async function getDiscoverPageData(
   ]);
   const attachTags = <T extends DiscoverPostView>(post: T): T => ({
     ...post,
+    userNote: savedNoteMap.get(post.id) ?? null,
     tags: postTagsMap.get(post.id) ?? [],
     creator: {
       ...post.creator,

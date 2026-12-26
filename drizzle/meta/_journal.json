@@ -17,13 +17,6 @@
       "breakpoints": true
     },
     {
-      "idx": 6,
-      "version": "7",
-      "when": 1798311475499,
-      "tag": "0002_multi_tags",
-      "breakpoints": true
-    },
-    {
       "idx": 2,
       "version": "7",
       "when": 1798309541924,
@@ -52,6 +45,13 @@
       "breakpoints": true
     },
     {
+      "idx": 6,
+      "version": "7",
+      "when": 1798311475499,
+      "tag": "0002_multi_tags",
+      "breakpoints": true
+    },
+    {
       "idx": 7,
       "version": "7",
       "when": 1798400000003,
@@ -63,6 +63,13 @@
       "version": "7",
       "when": 1798400000004,
       "tag": "0009_luk70_substack_rss",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798500000001,
+      "tag": "0010_luk65_user_note",
       "breakpoints": true
     }
   ]

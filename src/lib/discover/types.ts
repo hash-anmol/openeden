@@ -9,11 +9,11 @@ export type DiscoverCategory =
   | "greats"
   | "saved";
 
-export type DiscoverFormat = "all" | "media" | "video" | "text";
+export type DiscoverFormat = "all" | "media" | "video" | "text" | "reel";
 
 export type DiscoverSort = "outlier" | "views" | "likes" | "newest";
 
-export type DiscoverLayout = "masonry" | "list";
+export type DiscoverLayout = "masonry" | "list" | "packaging";
 
 export type DiscoverPlatform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
@@ -112,6 +112,7 @@ export interface DiscoverPostView {
   percentile: number | null;
   eligible: boolean;
   saved: boolean;
+  userNote?: string | null;
   tags: TagSummary[];
   creator: DiscoverCreator;
 }

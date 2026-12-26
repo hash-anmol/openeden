@@ -22,6 +22,8 @@ import {
   YOUTUBE_PLACEHOLDER_THUMBNAIL,
 } from "@/lib/youtube/video";
 import { BrandIcon, DIcon, VerifiedBadge } from "@/components/discover/icons";
+import { StudyTitleFrameButton } from "@/components/discover/StudyTitleFrameButton";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 
 export function YouTubeThumbnail({
   thumbnailUrl,
@@ -97,6 +99,7 @@ export interface YouTubeCardPost {
   replies: number | null;
   multiple: number | null;
   percentile: number | null;
+  userNote?: string | null;
 }
 
 export interface YouTubeCardCreator {
@@ -119,8 +122,10 @@ export function YouTubeVideoCard({
   showCreatorLinks = false,
   showPlatform = false,
   postHref = null,
+  userNote = null,
   onOpenPost,
   onToggleSaved,
+  onToast,
 }: {
   post: YouTubeCardPost;
   creator: YouTubeCardCreator;
@@ -132,8 +137,10 @@ export function YouTubeVideoCard({
   showCreatorLinks?: boolean;
   showPlatform?: boolean;
   postHref?: string | null;
+  userNote?: string | null;
   onOpenPost?: (postId: string) => void;
   onToggleSaved?: (postId: string, nextSaved: boolean) => void;
+  onToast?: (message: string) => void;
 }) {
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
@@ -310,6 +317,29 @@ export function YouTubeVideoCard({
           ) : null}
         </span>
       </div>
+      {post.multiple !== null ? (
+        <div className="yt-card-tools">
+          <StudyTitleFrameButton
+            id={`study-frame-${post.id}`}
+            title={displayTitle}
+            creatorHandle={creator.handle}
+            url={post.url}
+            multiple={post.multiple}
+            views={post.views}
+            onToast={onToast}
+          />
+        </div>
+      ) : null}
+      {saved && showSave ? (
+        <UserNoteEditor
+          postId={post.id}
+          initialNote={post.userNote ?? userNote}
+          variant="saved"
+          idPrefix={`yt-note-${post.id}`}
+          compact
+          onToast={onToast}
+        />
+      ) : null}
     </article>
   );
 

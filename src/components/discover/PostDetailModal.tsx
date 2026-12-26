@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { DiscoverMeta, DiscoverPostDetail } from "@/lib/discover/types";
 import type { TagSummary } from "@/lib/tags";
 import { TagPicker, TagChip, tagSelectionsFromTags, tagsPayloadFromSelections } from "@/components/tags/TagPicker";
@@ -27,7 +26,9 @@ import {
 import { PostText } from "@/components/discover/PostCard";
 import { MediaBlock } from "@/components/discover/MediaBlock";
 import { SavePicker } from "@/components/discover/SavePicker";
+import { StudyTitleFrameButton } from "@/components/discover/StudyTitleFrameButton";
 import { TranscriptPanel } from "@/components/discover/TranscriptPanel";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { YouTubeThumbnail } from "@/components/discover/YouTubeVideoCard";
 import {
   BrandIcon,
@@ -72,7 +73,6 @@ export function PostDetailModal({
   onToast,
   tagOptions,
 }: PostDetailModalProps) {
-  const router = useRouter();
   const [showPicker, setShowPicker] = useState(false);
   const [embedLoaded, setEmbedLoaded] = useState(false);
   const [agentCopied, setAgentCopied] = useState(false);
@@ -134,7 +134,6 @@ export function PostDetailModal({
         return merged;
       });
       onToast("Post tags updated");
-      router.refresh();
     } catch (error) {
       setPostTags(previous);
       onToast(error instanceof Error && error.message ? error.message : "Could not update post tags.");
@@ -538,6 +537,17 @@ export function PostDetailModal({
                   )}{" "}
                   {agentCopied ? "Copied reference" : "Copy Agent Reference"}
                 </button>
+                {isYouTube ? (
+                  <StudyTitleFrameButton
+                    id="pd-study-title-frame"
+                    title={videoTitle}
+                    creatorHandle={creator.handle}
+                    url={detail.url}
+                    multiple={detail.multiple}
+                    views={detail.views}
+                    onToast={onToast}
+                  />
+                ) : null}
                 <button
                   type="button"
                   className="btn disabled"
@@ -547,6 +557,16 @@ export function PostDetailModal({
                   <DIcon name="sparkle" size={15} /> Generate draft · soon
                 </button>
               </div>
+
+              {saved ? (
+                <UserNoteEditor
+                  postId={detail.id}
+                  initialNote={detail.userNote}
+                  variant="saved"
+                  idPrefix="pd-note"
+                  onToast={onToast}
+                />
+              ) : null}
 
               {showPicker ? (
                 <SavePicker

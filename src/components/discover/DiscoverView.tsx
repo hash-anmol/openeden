@@ -36,6 +36,7 @@ import { FilterPopover } from "@/components/discover/FilterPopover";
 import { PostCard } from "@/components/discover/PostCard";
 import { EmptyFeed, PostTable } from "@/components/discover/PostTable";
 import { PostDetailModal } from "@/components/discover/PostDetailModal";
+import { PackagingGallery } from "@/components/discover/PackagingGallery";
 import { DiscoverFeedSkeleton } from "@/components/discover/FeedSkeleton";
 import { DIcon } from "@/components/discover/icons";
 import { TagFilterPills } from "@/components/tags/TagFilterPills";
@@ -60,6 +61,7 @@ const FORMAT_OPTIONS: { value: DiscoverParams["format"]; label: string }[] = [
   { value: "all", label: FORMAT_LABELS.all },
   { value: "media", label: FORMAT_LABELS.media },
   { value: "video", label: FORMAT_LABELS.video },
+  { value: "reel", label: FORMAT_LABELS.reel },
   { value: "text", label: FORMAT_LABELS.text },
 ];
 
@@ -89,6 +91,7 @@ function MasonryFeed({
   savingIds,
   onOpenPost,
   onToggleSaved,
+  onToast,
 }: {
   posts: DiscoverPostView[];
   rules: OutlierRules;
@@ -97,6 +100,7 @@ function MasonryFeed({
   savingIds: Set<string>;
   onOpenPost: (postId: string) => void;
   onToggleSaved: (postId: string, nextSaved: boolean) => void;
+  onToast?: (message: string) => void;
 }) {
   const isNarrow = useIsNarrow();
   const columns = useMemo(
@@ -117,6 +121,7 @@ function MasonryFeed({
               saving={savingIds.has(post.id)}
               onOpenPost={onOpenPost}
               onToggleSaved={onToggleSaved}
+              onToast={onToast}
             />
           ))}
         </div>
@@ -538,6 +543,32 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
           ) : null}
         </div>
 
+        {activeParams.platforms.includes("youtube") ? (
+          <div
+            className="format-pills"
+            id="youtube-format-pills"
+            role="group"
+            aria-label="YouTube format"
+          >
+            {(["video", "reel"] as const).map((fmt) => {
+              const active = activeParams.format === fmt;
+              return (
+                <button
+                  key={fmt}
+                  type="button"
+                  id={`chip-format-${fmt}`}
+                  className={`chip ${active ? "active" : ""}`.trim()}
+                  aria-pressed={active}
+                  onClick={() => setFormat(active ? "all" : fmt)}
+                >
+                  <DIcon name={fmt === "video" ? "play" : "flame"} size={13} />{" "}
+                  {fmt === "video" ? "Videos" : "Shorts"}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {CATEGORY_CHIPS.map((chip) => {
           const active = activeParams.category === chip.key;
           const count = data.counts[chip.key];
@@ -626,6 +657,19 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
           >
             <DIcon name="list" size={15} />
           </button>
+          {activeParams.platforms.includes("youtube") ? (
+            <button
+              type="button"
+              className={activeParams.layout === "packaging" ? "active" : ""}
+              id="layout-packaging"
+              title="Packaging view"
+              aria-label="Packaging view"
+              aria-pressed={activeParams.layout === "packaging"}
+              onClick={() => applyPatch({ layout: "packaging" }, { resetLimit: false })}
+            >
+              <DIcon name="image" size={15} />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -658,6 +702,13 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
             savedCategory={activeParams.category === "saved"}
             onReset={resetAll}
           />
+        ) : activeParams.layout === "packaging" &&
+          activeParams.platforms.includes("youtube") ? (
+          <PackagingGallery
+            posts={data.posts}
+            onOpenPost={openPost}
+            onToast={showToast}
+          />
         ) : activeParams.layout === "list" ? (
           <PostTable
             posts={data.posts}
@@ -676,6 +727,7 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
             savingIds={savingIds}
             onOpenPost={openPost}
             onToggleSaved={handleToggleSaved}
+            onToast={showToast}
           />
         )}
       </div>
