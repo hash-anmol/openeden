@@ -8,7 +8,13 @@ const PLATFORM_HOSTS: Record<string, Platform> = {
   "linkedin.com": "linkedin",
   "instagram.com": "instagram",
   "youtube.com": "youtube",
+  "youtu.be": "youtube",
+  "studio.youtube.com": "youtube",
 };
+
+const URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
+const PROFILE_URL_PATTERN =
+  /^(?:www\.)?(?:(?:mobile\.)?(?:x|twitter)\.com|linkedin\.com|instagram\.com|(?:m\.|studio\.)?youtube\.com|youtu\.be)(?::\d+)?(?:\/|$)/i;
 
 const X_RESERVED = new Set([
   "home",
@@ -139,9 +145,39 @@ const HANDLE_PATTERNS: Record<Platform, { pattern: RegExp; error: string }> = {
   },
 };
 
-function looksLikeUrl(raw: string): boolean {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return true;
-  return /^(www\.|mobile\.|m\.)?(x|twitter|linkedin|instagram|youtube)\.com(\/|$)/i.test(raw);
+function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+}
+
+function platformForHostname(hostname: string): Platform | null {
+  const host = normalizeHostname(hostname);
+  const direct = PLATFORM_HOSTS[host];
+  if (direct) return direct;
+  const withoutMobilePrefix = host.replace(/^(mobile\.|m\.)/, "");
+  return PLATFORM_HOSTS[withoutMobilePrefix] ?? null;
+}
+
+export function looksLikeProfileUrl(raw: string): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (URL_SCHEME_PATTERN.test(trimmed)) return true;
+  return PROFILE_URL_PATTERN.test(trimmed);
+}
+
+export function detectPlatformFromInput(raw: string): Platform | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !looksLikeProfileUrl(trimmed)) return null;
+  const candidateUrl = URL_SCHEME_PATTERN.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let url: URL;
+  try {
+    url = new URL(candidateUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  return platformForHostname(url.hostname);
 }
 
 function cleanSegments(pathname: string): string[] {
@@ -186,16 +222,19 @@ export function normalizeCreatorHandle(
 
   let candidate = "";
 
-  if (looksLikeUrl(raw)) {
-    const candidateUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  if (looksLikeProfileUrl(raw)) {
+    const candidateUrl = URL_SCHEME_PATTERN.test(raw) ? raw : `https://${raw}`;
     let url: URL;
     try {
       url = new URL(candidateUrl);
     } catch {
       return { ok: false, error: "That doesn't look like a valid profile URL." };
     }
-    const host = url.hostname.toLowerCase().replace(/^(www\.|mobile\.|m\.)/, "");
-    const hostPlatform = PLATFORM_HOSTS[host];
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return { ok: false, error: "That doesn't look like a valid profile URL." };
+    }
+    const host = normalizeHostname(url.hostname);
+    const hostPlatform = platformForHostname(url.hostname);
     if (!hostPlatform) {
       return {
         ok: false,
@@ -236,10 +275,31 @@ export function normalizeCreatorHandle(
       }
       candidate = first.replace(/^@+/, "");
     } else if (platform === "youtube") {
-      if (first.startsWith("@")) {
+      const isShortLinkHost = host === "youtu.be";
+      if (isShortLinkHost) {
+        if (firstLower === "channel" && segments[1]) {
+          candidate = segments[1];
+        } else if (first.startsWith("@") && first.length > 1) {
+          candidate = first.slice(1);
+        } else if (["c", "user"].includes(firstLower) && segments[1]) {
+          candidate = segments[1];
+        } else if (!first) {
+          return { ok: false, error: "That YouTube link doesn't point to a channel handle." };
+        } else {
+          return {
+            ok: false,
+            error: "That's a YouTube video link. Paste the channel URL or @handle instead.",
+          };
+        }
+      } else if (first.startsWith("@")) {
         candidate = first.slice(1);
       } else if (["channel", "c", "user"].includes(firstLower)) {
         candidate = segments[1] ?? "";
+      } else if (["watch", "shorts", "live", "embed"].includes(firstLower)) {
+        return {
+          ok: false,
+          error: "That's a YouTube video link. Paste the channel URL or @handle instead.",
+        };
       } else if (!first || YOUTUBE_RESERVED.has(firstLower)) {
         return { ok: false, error: "That YouTube link doesn't point to a channel handle." };
       } else {

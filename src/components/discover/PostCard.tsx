@@ -15,6 +15,7 @@ import {
 } from "@/lib/discover/format";
 import { categoryFlagsForPost } from "@/lib/discover/filters";
 import { MediaBlock } from "@/components/discover/MediaBlock";
+import { platformDisplayName } from "@/lib/adapters/registry";
 import {
   BrandIcon,
   DIcon,
@@ -80,6 +81,7 @@ export function PostCard({
   const pct = percentileLabel(post.percentile);
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
   const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
+  const platformLabel = platformDisplayName(post.platform);
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget) return;
@@ -162,7 +164,12 @@ export function PostCard({
               <DIcon name="bookmark" size={17} />
             )}
           </button>
-          <span className="platform-mark" title="X (Twitter)">
+          <span
+            className="platform-mark"
+            title={platformLabel}
+            aria-label={platformLabel}
+            role="img"
+          >
             <BrandIcon name={platformBrand(post.platform)} size={15} />
           </span>
         </div>

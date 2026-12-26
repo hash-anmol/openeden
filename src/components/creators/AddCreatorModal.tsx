@@ -4,13 +4,11 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { BrandIcon, CreatorIcon } from "./icons";
 import { PLATFORMS, PLATFORM_ORDER, type Platform } from "@/lib/adapters/registry";
-import { normalizeCreatorHandle } from "@/lib/creators/handle";
-
-function looksLikeProfileUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return true;
-  return /^(www\.|mobile\.|m\.)?(x|twitter|linkedin|instagram|youtube)\.com(\/|$)/i.test(trimmed);
-}
+import {
+  detectPlatformFromInput,
+  looksLikeProfileUrl,
+  normalizeCreatorHandle,
+} from "@/lib/creators/handle";
 
 export function AddCreatorModal({
   creatorTypes,
@@ -38,6 +36,7 @@ export function AddCreatorModal({
   const [saving, setSaving] = useState(false);
 
   const meta = PLATFORMS[platform];
+  const detectedPlatform = detectPlatformFromInput(input);
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -117,9 +116,12 @@ export function AddCreatorModal({
                 id="add-handle"
                 value={input}
                 onChange={(e) => {
-                  setInput(e.target.value);
+                  const value = e.target.value;
+                  setInput(value);
                   setError(null);
                   setDuplicateHandle(null);
+                  const detected = detectPlatformFromInput(value);
+                  if (detected) setPlatform(detected);
                 }}
                 placeholder={meta.handleHint}
                 autoComplete="off"
@@ -129,6 +131,16 @@ export function AddCreatorModal({
               <div className="help-line">
                 Paste a profile URL or type the handle. {meta.actor} · {meta.price} / {meta.unit}.
               </div>
+              {detectedPlatform ? (
+                <div
+                  className="help-line"
+                  id="add-detected-platform"
+                  role="status"
+                  aria-live="polite"
+                >
+                  Detected {PLATFORMS[detectedPlatform].name}
+                </div>
+              ) : null}
             </div>
 
             <div className="field-block">
