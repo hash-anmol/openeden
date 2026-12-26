@@ -1,5 +1,6 @@
 import type { Platform } from "@/lib/adapters/registry";
 import type { OutlierRules } from "@/lib/scoring";
+import type { ActiveYouTubeStrategy, YouTubeStrategySetting } from "@/lib/youtube/config";
 
 export type ActorOverride = { actor?: string; enabled?: boolean };
 export type ActorOverrideMap = Record<string, ActorOverride>;
@@ -96,6 +97,20 @@ export interface LastRunSummary {
   note: string | null;
 }
 
+export interface PublicYouTubeSettings {
+  strategy: YouTubeStrategySetting;
+  activeStrategy: ActiveYouTubeStrategy;
+  strategyNote: string;
+  hasApiKey: boolean;
+  maskedKey: string;
+  last4: string | null;
+  status: string;
+  testedAt: string | null;
+  transcriptActor: string;
+  transcriptCostCapUsd: number;
+  pricingNote: string;
+}
+
 export interface SettingsSnapshot {
   fetchedAt: string;
   instanceDemoMode?: boolean;
@@ -110,6 +125,7 @@ export interface SettingsSnapshot {
   settings: SettingsView;
   platforms: SettingsPlatformView[];
   connection: PublicSettingsConnection;
+  youtube: PublicYouTubeSettings;
   apify: {
     spendUsd: number;
     capUsd: number;

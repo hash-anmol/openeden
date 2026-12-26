@@ -339,7 +339,7 @@ export async function seed(root = process.cwd()) {
     await batchInsert(metricRows, (chunk) => tx.insert(postMetrics).values(chunk));
 
     await tx.execute(sql`
-      update posts set search = to_tsvector('english', coalesce(text, '') || ' ' || coalesce(creator_name, ''))
+      update posts set search = to_tsvector('english', coalesce(title, '') || ' ' || coalesce(text, '') || ' ' || coalesce(creator_name, ''))
     `);
 
     for (const list of data.lists) {

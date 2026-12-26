@@ -19,6 +19,7 @@ import { OutlierRulesCard } from "./OutlierRulesCard";
 import { PlatformsCard } from "./PlatformsCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { SettingsRail } from "./SettingsRail";
+import { YouTubeCard } from "./YouTubeCard";
 import { SettingsIcon } from "./icons";
 import {
   applyActorConfigToPlatforms,
@@ -260,6 +261,13 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
             connection={snap.connection}
             apify={snap.apify}
             onConnectionChange={handleConnectionChange}
+            notify={notify}
+          />
+          <YouTubeCard
+            youtube={snap.youtube}
+            onYouTubeChange={(youtube) =>
+              setSnap((prev) => ({ ...prev, youtube }))
+            }
             notify={notify}
           />
           <LibraryCard

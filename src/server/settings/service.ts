@@ -40,6 +40,7 @@ import {
   type ActorConfigPatchInput,
 } from "./rules";
 import type { OutlierRules } from "@/lib/scoring";
+import { getPublicYouTubeSettings } from "@/server/youtube/settings";
 import type {
   ApifyTestResponse,
   ActorOverrideMap,
@@ -183,6 +184,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     lastRunRes,
     usageRes,
     library,
+    youtube,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -217,6 +219,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       [input.workspaceId, start.toISOString(), end.toISOString()],
     ),
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
+    getPublicYouTubeSettings(input.workspaceId),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -280,6 +283,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     settings: buildSettingsView(settingsRow, capUsd),
     platforms,
     connection: toPublicConnection(connectionRow),
+    youtube,
     apify: { spendUsd, capUsd, percent },
     library,
     stats: {

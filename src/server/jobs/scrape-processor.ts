@@ -30,6 +30,8 @@ import {
 } from "@/server/scraping/settings";
 import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
 import { enqueue, QUEUE } from "./queue";
+import { getYouTubeRuntimeConfig } from "@/server/youtube/settings";
+import { fetchYouTubeTier1Items, type YouTubeTier1Result } from "@/server/youtube/tier1";
 
 export interface ScrapeRunJob {
   workspaceId: string;
@@ -69,6 +71,8 @@ interface PlatformRunState {
   status: "pending" | "started" | "succeeded" | "failed";
   initialStatus: ApifyRunStatus["status"] | null;
   usageUsd: number;
+  tier1?: boolean;
+  tier1Items?: NormalizedDatasetItem[];
   error?: string;
 }
 
@@ -404,6 +408,7 @@ export async function processScrapeRun(
     let client: ApifyClient | null = null;
     let token = "";
     let demo = false;
+    let youtubeTier1Result: YouTubeTier1Result | null = null;
 
     if (resumed) {
       if (!run.apifyRunId) {
@@ -519,6 +524,39 @@ export async function processScrapeRun(
         });
       }
 
+      const workspaceDemo = settings.demoMode || isDemoMode() || connection.status === "demo";
+      const youtubeEntry = plan.platforms.find((entry) => entry.platform === "youtube") ?? null;
+      if (!workspaceDemo && youtubeEntry) {
+        try {
+          const runtime = await getYouTubeRuntimeConfig(workspaceId);
+          if (runtime.activeStrategy === "RSS + YouTube API" && runtime.apiKey) {
+            const tier1 = await fetchYouTubeTier1Items({
+              workspaceId,
+              targets: youtubeEntry.targets.map((target) => ({
+                accountId: target.accountId,
+                handle: target.handle,
+                name: target.name,
+                bio: target.bio,
+                avatarUrl: target.avatarUrl,
+                followers: target.followers,
+              })),
+              deps: { now: nowFn() },
+            });
+            youtubeTier1Result = tier1;
+            addLog(
+              "info",
+              `YouTube Tier 1 · RSS + YouTube Data API · ${tier1.resolvedChannels} channel(s), ${tier1.entries} video(s) discovered`,
+            );
+            for (const warning of tier1.warnings.slice(0, 5)) addLog("warn", `YouTube Tier 1: ${warning}`);
+            for (const error of tier1.errors.slice(0, 5)) addLog("warn", `YouTube Tier 1: ${error}`);
+          }
+        } catch (err) {
+          addLog("warn", `YouTube Tier 1 discovery failed; falling back to Apify: ${sanitizeError(err)}`);
+        }
+      }
+      const youtubeTier1Discount = youtubeTier1Result && youtubeEntry ? youtubeEntry.reserveUsd : 0;
+      const reserveAmountUsd = roundUsd(Math.max(0, plan.reserveUsd - youtubeTier1Discount), 6);
+
       // Reserve budget under a DB lock (idempotent hold).
       markStep("Reserve budget", "running");
       await flush();
@@ -527,7 +565,7 @@ export async function processScrapeRun(
           workspaceId,
           runId,
           connectionId: connection.id,
-          amountUsd: plan.reserveUsd,
+          amountUsd: reserveAmountUsd,
           now: nowFn(),
         });
         reservedUsd = reserved.amountUsd;
@@ -559,31 +597,41 @@ export async function processScrapeRun(
       // Decrypt key / choose client.
       markStep("Decrypt key", "running");
       await flush();
-      const prepared = await prepareApifyClient(settings, connection, deps);
-      if ("error" in prepared) {
-        if (prepared.invalidate) await markConnectionInvalid(connection.id);
-        markStep("Decrypt key", "failed", prepared.error);
-        addLog("error", prepared.error);
-        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
-        return await finalize({
-          status: "failed",
-          error: prepared.error,
-          creators: plan.creatorsCount,
-          postsScanned: 0,
-          postsNew: 0,
-          postsByPlatform: plannedZeros,
-          costUsd: 0,
-          contributedCount: 0,
-        });
-      }
-      client = prepared.client;
-      token = prepared.token;
-      demo = prepared.demo;
-      markStep("Decrypt key", "done");
-      if (demo) {
-        addLog("info", "Demo mode · mocked Apify client (no network, no external spend)");
+      const apifyPlanPlatforms = plan.platforms.filter(
+        (entry) => !(youtubeTier1Result && entry.platform === "youtube"),
+      );
+      if (apifyPlanPlatforms.length === 0 && !workspaceDemo) {
+        client = deps.apifyClient ?? new MockApifyClient();
+        token = "";
+        demo = false;
+        markStep("Decrypt key", "done", "YouTube Tier 1 RSS + API (no Apify actor needed)");
       } else {
-        addLog("info", `Decrypted workspace Apify key (••••${connection.last4 ?? "????"}) in memory only`);
+        const prepared = await prepareApifyClient(settings, connection, deps);
+        if ("error" in prepared) {
+          if (prepared.invalidate) await markConnectionInvalid(connection.id);
+          markStep("Decrypt key", "failed", prepared.error);
+          addLog("error", prepared.error);
+          await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+          return await finalize({
+            status: "failed",
+            error: prepared.error,
+            creators: plan.creatorsCount,
+            postsScanned: 0,
+            postsNew: 0,
+            postsByPlatform: plannedZeros,
+            costUsd: 0,
+            contributedCount: 0,
+          });
+        }
+        client = prepared.client;
+        token = prepared.token;
+        demo = prepared.demo;
+        markStep("Decrypt key", "done");
+        if (demo) {
+          addLog("info", "Demo mode · mocked Apify client (no network, no external spend)");
+        } else {
+          addLog("info", `Decrypted workspace Apify key (••••${connection.last4 ?? "????"}) in memory only`);
+        }
       }
       await flush();
 
@@ -604,6 +652,13 @@ export async function processScrapeRun(
           initialStatus: null,
           usageUsd: 0,
         };
+        if (youtubeTier1Result && entry.platform === "youtube") {
+          state.status = "succeeded";
+          state.tier1 = true;
+          state.tier1Items = youtubeTier1Result.items;
+          platformRuns.push(state);
+          continue;
+        }
         const adapter = getAdapter(entry.platform);
         const handles = entry.targets.map((t) => t.handle).filter(Boolean);
         const input = adapter.buildInput(handles, entry.maxItems, undefined, entry.actor);
@@ -645,7 +700,7 @@ export async function processScrapeRun(
         platformRuns.push(state);
       }
 
-      const started = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+      const started = platformRuns.filter((p) => p.status !== "failed" && (p.runId || p.tier1));
       const actor = platformRuns[0]?.actor ?? plan.platforms[0]?.actor ?? null;
       const apifyRunIds = joinIds(platformRuns.map((p) => p.runId));
       const datasetIds = joinIds(platformRuns.map((p) => p.datasetId));
@@ -739,7 +794,9 @@ export async function processScrapeRun(
       }
     }
 
-    const polledSucceeded = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+    const polledSucceeded = platformRuns.filter(
+      (p) => p.status !== "failed" && (p.runId || p.tier1),
+    );
     const polledFailed = platformRuns.filter((p) => p.status === "failed");
     if (!polledSucceeded.length) {
       const firstError = polledFailed.find((p) => p.error)?.error ?? "All Apify runs failed";
@@ -792,6 +849,10 @@ export async function processScrapeRun(
     const fetchErrors: { platform: string; error: string }[] = [];
     const fetchNow = nowFn();
     for (const entry of polledSucceeded) {
+      if (entry.tier1) {
+        normalized.push(...(entry.tier1Items ?? []));
+        continue;
+      }
       let rawItems: Record<string, unknown>[] = [];
       try {
         if (deps.useClientDataset) {
@@ -977,8 +1038,12 @@ export async function processScrapeRun(
     );
 
     // 6) Final status.
-    const failedPlatforms = platformRuns.filter((p) => p.status === "failed" || !p.runId);
-    const succeededPlatforms = platformRuns.filter((p) => p.status !== "failed" && p.runId);
+    const failedPlatforms = platformRuns.filter(
+      (p) => p.status === "failed" || (!p.runId && !p.tier1),
+    );
+    const succeededPlatforms = platformRuns.filter(
+      (p) => p.status !== "failed" && (p.runId || p.tier1),
+    );
     let status: "succeeded" | "partial" | "failed" = "succeeded";
     let error: string | null = null;
     let note: string | null = null;

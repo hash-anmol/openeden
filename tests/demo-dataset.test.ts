@@ -78,8 +78,16 @@ describe("YouTube adapter thumbnail guard", () => {
       const normalized = youtubeAdapter.normalizeDatasetItem(rawItem(bad), context);
       expect(normalized, bad).not.toBeNull();
       if (!normalized) continue;
-      expect(normalized.post.media).toBeFalsy();
-      expect(JSON.stringify(normalized.post.media ?? {})).not.toMatch(/watch\?v=|youtu\.be\//);
+      expect(normalized.post.media?.src).toBe(
+        "https://i.ytimg.com/vi/video12345/hqdefault.jpg",
+      );
+      expect(normalized.post.thumbnailUrl).toBe(
+        "https://i.ytimg.com/vi/video12345/hqdefault.jpg",
+      );
+      for (const item of normalized.post.media?.items ?? []) {
+        expect(item.src).not.toMatch(/watch\?v=|youtu\.be\//);
+        expect(item.thumbnailUrl ?? "").not.toMatch(/watch\?v=|youtu\.be\//);
+      }
     }
   });
 

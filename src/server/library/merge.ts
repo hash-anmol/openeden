@@ -793,7 +793,7 @@ async function appendMetricSnapshot(
 async function refreshPostSearch(exec: DbLike, postId: string): Promise<void> {
   await exec.execute(sql`
     update posts
-    set search = to_tsvector('english', coalesce(text, '') || ' ' || coalesce(creator_name, ''))
+    set search = to_tsvector('english', coalesce(title, '') || ' ' || coalesce(text, '') || ' ' || coalesce(creator_name, ''))
     where id = ${postId}
   `);
 }

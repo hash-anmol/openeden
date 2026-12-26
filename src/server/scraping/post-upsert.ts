@@ -173,6 +173,14 @@ export async function upsertNormalizedItems(
     const safePostedAt = Number.isNaN(postedAt.getTime()) ? now : postedAt;
     const mediaJson = item.post.media === undefined || item.post.media === null ? null : JSON.stringify(item.post.media);
     const rawJson = item.post.raw === undefined || item.post.raw === null ? null : JSON.stringify(item.post.raw);
+    const title = cleanMetadataText(item.post.title);
+    const thumbnailUrl = cleanMetadataText(item.post.thumbnailUrl);
+    const durationSeconds = cleanMetadataNumber(item.post.durationSeconds);
+    const allowedMediaKinds = new Set(["video", "short", "image", "carousel", "text"]);
+    const mediaKind =
+      typeof item.post.mediaKind === "string" && allowedMediaKinds.has(item.post.mediaKind)
+        ? item.post.mediaKind
+        : null;
 
     const existing = await client.query(
       "select id from posts where platform = $1 and platform_post_id = $2 limit 1",
@@ -199,7 +207,11 @@ export async function upsertNormalizedItems(
                 shares = coalesce($11, shares),
                 saves = coalesce($12, saves),
                 last_seen_at = $13,
-                raw = coalesce($14::jsonb, raw)
+                raw = coalesce($14::jsonb, raw),
+                title = coalesce($16, title),
+                thumbnail_url = coalesce($17, thumbnail_url),
+                duration_seconds = coalesce($18, duration_seconds),
+                media_kind = coalesce($19, media_kind)
           where id = $15`,
         [
           item.post.url ?? null,
@@ -217,6 +229,10 @@ export async function upsertNormalizedItems(
           now.toISOString(),
           rawJson,
           postId,
+          title,
+          thumbnailUrl,
+          durationSeconds,
+          mediaKind,
         ],
       );
       result.updated += 1;
@@ -227,9 +243,11 @@ export async function upsertNormalizedItems(
         `insert into posts
            (id, creator_id, account_id, platform, platform_post_id, url, kind, creator_name, text,
             language, media, posted_at, first_seen_at, last_seen_at, views, likes, replies,
-            reposts, quotes, bookmarks, shares, saves, raw, origin, collected_by_instance_id, created_at)
+            reposts, quotes, bookmarks, shares, saves, raw, origin, collected_by_instance_id,
+            title, thumbnail_url, duration_seconds, media_kind, created_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $13,
-                 $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, 'local', $23, $13)`,
+                 $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb, 'local', $23,
+                 $24, $25, $26, $27, $13)`,
         [
           postId,
           account?.creatorId ?? null,
@@ -254,6 +272,10 @@ export async function upsertNormalizedItems(
           counters.saves,
           rawJson,
           env.OPENEDEN_INSTANCE_ID,
+          title,
+          thumbnailUrl,
+          durationSeconds,
+          mediaKind,
         ],
       );
       result.created += 1;

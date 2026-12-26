@@ -61,6 +61,8 @@ export interface NormalizedMedia {
   items: NormalizedMediaItem[];
 }
 
+export type NormalizedMediaKind = "video" | "short" | "image" | "carousel" | "text";
+
 export interface NormalizedPost {
   platform: Platform;
   platformPostId: string;
@@ -68,6 +70,10 @@ export interface NormalizedPost {
   kind: "post" | "repost" | "reply" | "quote" | "reel";
   text: string;
   media?: NormalizedMedia | null;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+  durationSeconds?: number | null;
+  mediaKind?: NormalizedMediaKind | null;
   postedAt: string;
   views?: number | null;
   likes?: number | null;

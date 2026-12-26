@@ -651,6 +651,10 @@ describe("YouTube adapter (streamers primary fixture)", () => {
       postedAt: "2026-12-18T00:00:00.000Z",
       url: "https://youtube.com/watch?v=kwWeUpLAG0I",
       text: "How to Scrape Facebook Reels for Infinite Content Ideas",
+      title: "How to Scrape Facebook Reels for Infinite Content Ideas",
+      thumbnailUrl: "https://i9.ytimg.com/vi/kwWeUpLAG0I/hqdefault.jpg",
+      durationSeconds: 313,
+      mediaKind: "video",
     });
     expect(first.post.media).toMatchObject({
       type: "video",
@@ -683,7 +687,9 @@ describe("YouTube adapter (streamers primary fixture)", () => {
     expect(short.post.postedAt).toBe("2026-12-22T00:00:00.000Z");
     expect(short.post.url).toBe("https://youtube.com/shorts/shortsVid01");
     expect(short.metrics.views).toBe(9800);
-    expect(short.post.raw).toMatchObject({ isShort: true });
+    expect(short.post.mediaKind).toBe("short");
+    expect(short.post.durationSeconds).toBe(58);
+    expect(short.post.raw).toMatchObject({ isShort: true, mediaKind: "short" });
   });
 
   it("warns when metrics are absent without fabricating zeros", () => {
@@ -729,9 +735,12 @@ describe("YouTube adapter (apidojo fallback fixture)", () => {
       kind: "post",
       postedAt: "2026-12-22T10:00:00.000Z",
       url: "https://youtube.com/watch?v=wwSzpaTHyS8",
+      title: "Did The Future Already Happen?",
+      thumbnailUrl: "https://i.ytimg.com/vi/wwSzpaTHyS8/maxresdefault.jpg",
+      durationSeconds: 755,
+      mediaKind: "video",
     });
-    expect(first.post.text).toContain("Did The Future Already Happen?");
-    expect(first.post.text).toContain("Go to the sponsor link");
+    expect(first.post.text).toBe("Go to the sponsor link to dive deeper into this topic.");
     expect(first.post.media?.src).toBe("https://i.ytimg.com/vi/wwSzpaTHyS8/maxresdefault.jpg");
     expect(first.metrics).toMatchObject({
       views: 6501854,
