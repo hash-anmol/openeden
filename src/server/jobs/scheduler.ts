@@ -95,8 +95,13 @@ async function loadSchedulerState(
               (select count(*)::int from scrape_runs sr
                 where sr.workspace_id = ws.workspace_id and sr.status in ('queued', 'running')) as active_runs
          from workspace_settings ws
-         left join provider_connections pc
-           on pc.workspace_id = ws.workspace_id and pc.provider = 'apify'
+         left join lateral (
+           select status, actor_config
+             from provider_connections
+            where workspace_id = ws.workspace_id and provider = 'apify'
+            order by priority asc, created_at asc, id asc
+            limit 1
+         ) pc on true
         where ($1::text is null or ws.workspace_id = $1)
         order by ws.workspace_id asc`,
       [workspaceId ?? null],

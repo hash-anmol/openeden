@@ -3,6 +3,7 @@ import type { OutlierRules } from "@/lib/scoring";
 import type { ActiveYouTubeStrategy, YouTubeStrategySetting } from "@/lib/youtube/config";
 import type { ScrapeCaps } from "@/lib/scraping/run-plan";
 import type { GuardrailsSnapshot } from "@/lib/scraping/types";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 
 export type ActorOverride = { actor?: string; enabled?: boolean };
 export type ActorOverrideMap = Record<string, ActorOverride>;
@@ -134,6 +135,7 @@ export interface SettingsSnapshot {
   settings: SettingsView;
   platforms: SettingsPlatformView[];
   connection: PublicSettingsConnection;
+  accounts: PublicApifyAccount[];
   youtube: PublicYouTubeSettings;
   apify: {
     spendUsd: number;

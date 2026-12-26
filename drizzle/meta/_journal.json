@@ -43,6 +43,13 @@
       "when": 1798400000002,
       "tag": "0005_luk72_cost_guardrails",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798400000003,
+      "tag": "0007_luk49_apify_rotation",
+      "breakpoints": true
     }
   ]
 }

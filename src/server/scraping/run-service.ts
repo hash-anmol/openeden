@@ -17,6 +17,8 @@ import {
 } from "./errors";
 import { mapConnectionRow, mapRunRow } from "./mappers";
 import { mapSettingsRow } from "./settings";
+import { selectApifyAccountForRun } from "./apify-accounts";
+import { resolveWorkspaceMonthlyCapUsd } from "./budget";
 
 export interface ScrapeRunScopeInput {
   targetConfigIds?: string[];
@@ -120,9 +122,11 @@ export function autoScrapeQueuedMessage(
 export async function listRuns(workspaceId: string, limit = 25): Promise<PublicRun[]> {
   const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
   const res = await pool.query(
-    `select * from scrape_runs
-      where workspace_id = $1
-      order by coalesce(started_at, created_at) desc, created_at desc, id desc
+    `select sr.*, pc.label as account_label, pc.last4 as account_last4
+       from scrape_runs sr
+       left join provider_connections pc on pc.id = sr.connection_id
+      where sr.workspace_id = $1
+      order by coalesce(sr.started_at, sr.created_at) desc, sr.created_at desc, sr.id desc
       limit $2`,
     [workspaceId, safeLimit],
   );
@@ -131,7 +135,10 @@ export async function listRuns(workspaceId: string, limit = 25): Promise<PublicR
 
 export async function getRun(workspaceId: string, runId: string): Promise<PublicRun | null> {
   const res = await pool.query(
-    "select * from scrape_runs where id = $1 and workspace_id = $2 limit 1",
+    `select sr.*, pc.label as account_label, pc.last4 as account_last4
+       from scrape_runs sr
+       left join provider_connections pc on pc.id = sr.connection_id
+      where sr.id = $1 and sr.workspace_id = $2 limit 1`,
     [runId, workspaceId],
   );
   return res.rows[0] ? mapRunRow(res.rows[0]) : null;
@@ -253,7 +260,10 @@ async function createOrMergeRun(
     const settings = mapSettingsRow(settingsRes.rows[0]);
 
     let connRes = await client.query(
-      "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+      `select * from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1`,
       [input.workspaceId],
     );
     if (!connRes.rows[0]) {
@@ -262,7 +272,7 @@ async function createOrMergeRun(
         `insert into provider_connections
            (id, workspace_id, provider, label, status, last4, key_version, budget_cap_usd, actor_config, tested_at, created_at, updated_at)
          values ($1, $2, 'apify', 'Apify', $3, null, 1, $4, $5::jsonb, null, now(), now())
-         on conflict (workspace_id, provider) do nothing`,
+         on conflict (id) do nothing`,
         [
           `conn-${input.workspaceId}-apify`,
           input.workspaceId,
@@ -272,7 +282,10 @@ async function createOrMergeRun(
         ],
       );
       connRes = await client.query(
-        "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+        `select * from provider_connections
+          where workspace_id = $1 and provider = 'apify'
+          order by priority asc, created_at asc, id asc
+          limit 1`,
         [input.workspaceId],
       );
     }
@@ -310,6 +323,17 @@ async function createOrMergeRun(
       caps: settings.scrapeCaps,
     });
 
+    const selectedAccountResult = await selectApifyAccountForRun({
+      workspaceId: input.workspaceId,
+      requiredUsd: plan.reserveUsd,
+      now,
+      client,
+    });
+    const selectedAccount = selectedAccountResult.account;
+    const executableConnectionId = selectedAccount?.id ?? connection.id;
+    const executableAccountLabel = selectedAccount?.label ?? connection.label;
+    const executableAccountLast4 = selectedAccount?.last4 ?? connection.last4;
+
     const checkBudget = async (reserveUsd: number): Promise<void> => {
       if (reserveUsd <= 0) return;
       const { start, end } = budgetWindow(now);
@@ -320,7 +344,7 @@ async function createOrMergeRun(
         [input.workspaceId, start.toISOString(), end.toISOString()],
       );
       const usedUsd = Number(usedRes.rows[0]?.total ?? 0);
-      const capUsd = connection.budgetCapUsd ?? settings.budgetCapUsd;
+      const capUsd = await resolveWorkspaceMonthlyCapUsd(client, input.workspaceId);
       if (!withinBudget(usedUsd, reserveUsd, capUsd)) {
         throw new BudgetCapError(roundUsd(usedUsd, 6), capUsd, reserveUsd);
       }
@@ -348,9 +372,9 @@ async function createOrMergeRun(
     if (mergeMode) {
       const queuedRes = await client.query(
         `select * from scrape_runs
-          where workspace_id = $1 and connection_id = $2 and status = 'queued'
+          where workspace_id = $1 and status = 'queued'
           order by created_at asc, id asc`,
-        [input.workspaceId, connection.id],
+        [input.workspaceId],
       );
       const sortedScope = [...scopePlatforms].sort();
       mergedRow =
@@ -450,16 +474,20 @@ async function createOrMergeRun(
         );
       }
       await client.query("commit");
-      resultRun = mapRunRow(upd.rows[0]);
+      resultRun = {
+        ...mapRunRow(upd.rows[0]),
+        accountLabel: executableAccountLabel,
+        accountLast4: executableAccountLast4,
+      };
       createdNew = false;
       jobMessage = msg;
       batchCount = batchCount || resultRun.creators;
     } else {
       const activeRes = await client.query(
         `select * from scrape_runs
-          where workspace_id = $1 and connection_id = $2 and status in ('queued', 'running')
+          where workspace_id = $1 and status in ('queued', 'running')
           order by created_at desc limit 1`,
-        [input.workspaceId, connection.id],
+        [input.workspaceId],
       );
       if (activeRes.rows[0] && !mergeMode) throw new ActiveRunError(mapRunRow(activeRes.rows[0]));
 
@@ -504,7 +532,7 @@ async function createOrMergeRun(
         [
           jobId,
           input.workspaceId,
-          connection.id,
+          executableConnectionId,
           input.trigger,
           JSON.stringify({
             runId,
@@ -530,7 +558,7 @@ async function createOrMergeRun(
         [
           runId,
           input.workspaceId,
-          connection.id,
+          executableConnectionId,
           jobId,
           input.trigger,
           plan.creatorsCount,
@@ -545,7 +573,11 @@ async function createOrMergeRun(
         ],
       );
       await client.query("commit");
-      resultRun = mapRunRow(insertRes.rows[0]);
+      resultRun = {
+        ...mapRunRow(insertRes.rows[0]),
+        accountLabel: executableAccountLabel,
+        accountLast4: executableAccountLast4,
+      };
       batchTargets = targetIdsInput;
       batchCount = initialBatchCount;
       const platformForJob = input.platformKey ?? runPlatforms[0] ?? "all";

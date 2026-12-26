@@ -517,6 +517,7 @@ async function loadApifyConnection(workspaceId: string): Promise<ApifyConnection
     `select id, provider, secret_ciphertext
        from provider_connections
       where workspace_id = $1 and provider = 'apify'
+      order by priority asc, created_at asc, id asc
       limit 1`,
     [workspaceId],
   );

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Platform } from "@/lib/adapters/registry";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 import type {
   LibrarySummary,
   PublicConnection,
@@ -312,6 +313,36 @@ export function ScrapingConsole({
     });
   }
 
+  function handleAccountsChange(next: PublicApifyAccount[]) {
+    setSnapshot((prev) => {
+      const primary = next[0];
+      const connection = primary
+        ? {
+            ...prev.connection,
+            label: primary.label,
+            status: primary.status,
+            last4: primary.last4,
+            maskedKey: primary.maskedKey,
+            hasKey: primary.hasKey,
+            budgetCapUsd: primary.budgetCapUsd ?? prev.connection.budgetCapUsd,
+          }
+        : prev.connection;
+      return {
+        ...prev,
+        accounts: next,
+        connection,
+        stats: {
+          ...prev.stats,
+          budgetCapUsd: connection.budgetCapUsd,
+          budgetPercent:
+            connection.budgetCapUsd > 0
+              ? (prev.stats.spendUsd / connection.budgetCapUsd) * 100
+              : 0,
+        },
+      };
+    });
+  }
+
   function handleLibraryChange(next: LibrarySummary) {
     setSnapshot((prev) => ({ ...prev, library: next }));
   }
@@ -533,6 +564,7 @@ export function ScrapingConsole({
                   <th>Run</th>
                   <th>Status</th>
                   <th>Trigger</th>
+                  <th>Account</th>
                   <th>Started</th>
                   <th>Duration</th>
                   <th>Creators</th>
@@ -571,6 +603,18 @@ export function ScrapingConsole({
                         <RunStatusPill run={r} />
                       </td>
                       <td>{triggerLabel(r.trigger)}</td>
+                      <td>
+                        {r.accountLabel ? (
+                          <>
+                            <span>{r.accountLabel}</span>
+                            {r.accountLast4 ? (
+                              <div className="sub">••••{r.accountLast4}</div>
+                            ) : null}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td>
                         {formatZonedDateTime(r.startedAt ?? r.createdAt, timezone)}
                         {r.status === "running" ? (
@@ -634,9 +678,11 @@ export function ScrapingConsole({
       <div className="scrape-bottom">
         <ConnectionPanel
           connection={snapshot.connection}
+          accounts={snapshot.accounts}
           platforms={snapshot.platforms}
           spendUsd={stats.spendUsd}
           onChange={handleConnectionChange}
+          onAccountsChange={handleAccountsChange}
           notify={notify}
         />
         <LibraryPanel

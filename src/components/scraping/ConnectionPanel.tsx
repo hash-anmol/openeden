@@ -10,6 +10,8 @@ import type {
 import { formatUsd } from "@/lib/scraping/format";
 import { ScrapingIcon } from "./icons";
 import { ReplaceKeyModal } from "./ReplaceKeyModal";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
+import { ApifyAccountsManager } from "@/components/apify/ApifyAccountsManager";
 
 function connectionPill(connection: PublicConnection): { className: string; label: string } {
   if (connection.status === "connected") {
@@ -17,20 +19,28 @@ function connectionPill(connection: PublicConnection): { className: string; labe
   }
   if (connection.status === "demo") return { className: "pill green", label: "Demo key" };
   if (connection.status === "invalid") return { className: "pill amber", label: "Invalid key" };
+  if (connection.status === "cooldown") return { className: "pill amber", label: "Cooling down" };
+  if (connection.status === "exhausted") return { className: "pill amber", label: "Budget exhausted" };
+  if (connection.status === "disabled") return { className: "pill gray", label: "Disabled" };
+  if (connection.status === "active") return { className: "pill green", label: "Connected · encrypted" };
   return { className: "pill gray", label: connection.status || "Not connected" };
 }
 
 export function ConnectionPanel({
   connection,
+  accounts,
   platforms,
   spendUsd,
   onChange,
+  onAccountsChange,
   notify,
 }: {
   connection: PublicConnection;
+  accounts: PublicApifyAccount[];
   platforms: PlatformCard[];
   spendUsd: number;
   onChange: (next: PublicConnection) => void;
+  onAccountsChange: (accounts: PublicApifyAccount[]) => void;
   notify: (message: string, tone?: "ok" | "error") => void;
 }) {
   const router = useRouter();
@@ -130,8 +140,8 @@ export function ConnectionPanel({
         </span>
       </div>
       <p className="sp-sub">
-        Your workspace&apos;s own token. Encrypted at rest, only decrypted in the worker when a run
-        starts.
+        Your workspace&apos;s own Apify accounts. Keys are encrypted at rest and rotated automatically
+        on budget, quota, auth or rate-limit failures.
       </p>
       <div className="key-line">
         <ScrapingIcon name="lock" size={13} />
@@ -262,6 +272,13 @@ export function ConnectionPanel({
         <span>Key storage</span>
         <b>AES-256-GCM · AAD workspace | connection | provider</b>
       </div>
+
+      <ApifyAccountsManager
+        accounts={accounts}
+        onAccountsChange={onAccountsChange}
+        notify={notify}
+        idPrefix="scrape-apify-accounts"
+      />
 
       <ReplaceKeyModal
         open={replaceOpen}

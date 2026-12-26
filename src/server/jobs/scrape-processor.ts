@@ -1,7 +1,6 @@
 import type { Job } from "pg-boss";
 import { pool } from "@/lib/db";
-import { env, isDemoMode } from "@/lib/env";
-import { decryptSecret } from "@/lib/crypto";
+import { isDemoMode } from "@/lib/env";
 import { getAdapter } from "@/lib/adapters";
 import {
   MockApifyClient,
@@ -29,14 +28,30 @@ import {
 } from "@/lib/scraping/run-plan";
 import type { PublicRun, RunLog, RunLogEntry, RunStep, ScrapeKind } from "@/lib/scraping/types";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
-import { BudgetCapError } from "@/server/scraping/errors";
-import { mapRunRow, type ConnectionRow } from "@/server/scraping/mappers";
+import { AccountBudgetCapError, BudgetCapError } from "@/server/scraping/errors";
+import { mapRunRow } from "@/server/scraping/mappers";
 import { upsertNormalizedItems, type UpsertResult } from "@/server/scraping/post-upsert";
 import {
   buildWorkspaceRunPlan,
   type WorkspaceSettingsRecord,
 } from "@/server/scraping/settings";
-import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
+import {
+  reassignBudgetHold,
+  releaseBudgetHold,
+  reserveBudget,
+  settleBudget,
+} from "@/server/scraping/budget";
+import {
+  classifyApifyAccountFailure,
+  decryptAccountToken,
+  extractRetryAfterMs,
+  getApifyAccountRow,
+  markApifyAccountFailure,
+  markApifyAccountSuccess,
+  redactApifySecrets,
+  selectApifyAccountForRun,
+  type ApifyAccountRow,
+} from "@/server/scraping/apify-accounts";
 import { loadAccountWatermarks, type AccountWatermarkState } from "@/server/scraping/watermarks";
 import {
   findFreshCachedBackfillTargets,
@@ -97,6 +112,12 @@ interface PlatformRunState {
   tier1?: boolean;
   tier1Items?: NormalizedDatasetItem[];
   error?: string;
+  connectionId?: string | null;
+  accountLabel?: string | null;
+  accountLast4?: string | null;
+  token?: string;
+  client?: ApifyClient;
+  demo?: boolean;
 }
 
 export interface ScrapeBatch {
@@ -282,17 +303,23 @@ function messageOf(err: unknown): string {
 }
 
 function sanitizeError(err: unknown): string {
-  return messageOf(err).replace(/\s+/g, " ").trim().slice(0, 500) || "Unexpected error";
-}
-
-function isAuthError(err: unknown): boolean {
-  const msg = messageOf(err);
-  return /\(HTTP 401\)|\(HTTP 403\)|\b401\b|\b403\b|unauthorized|invalid token|token.*invalid|authentication/i.test(
-    msg,
+  return redactApifySecrets(
+    messageOf(err).replace(/\s+/g, " ").trim().slice(0, 500) || "Unexpected error",
+    500,
   );
 }
 
+function isAuthError(err: unknown): boolean {
+  return classifyApifyAccountFailure(err).status === "invalid";
+}
+
 function isRetryableError(err: unknown): boolean {
+  if (err && typeof err === "object") {
+    const record = err as { status?: unknown; statusCode?: unknown; retryable?: unknown };
+    if (record.status === 429 || record.statusCode === 429) return true;
+    if (typeof record.status === "number" && record.status >= 500) return true;
+    if (record.retryable === true) return true;
+  }
   const msg = messageOf(err);
   if (/\(HTTP 429\)|\(HTTP 5\d\d\)|\b429\b|\b5\d\d\b/.test(msg)) return true;
   return /fetch failed|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up/i.test(msg);
@@ -312,20 +339,26 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function markConnectionInvalid(connectionId: string): Promise<void> {
-  await pool
-    .query("update provider_connections set status = 'invalid', updated_at = now() where id = $1", [
-      connectionId,
-    ])
-    .catch(() => undefined);
+async function markConnectionInvalid(
+  workspaceId: string,
+  connectionId: string,
+  error?: unknown,
+): Promise<void> {
+  await markApifyAccountFailure(
+    workspaceId,
+    connectionId,
+    error ?? new Error("Apify rejected the token (HTTP 401)"),
+    { forcedStatus: "invalid" },
+  ).catch(() => undefined);
 }
 
-async function prepareApifyClient(
+async function prepareAccountApifyClient(
+  account: ApifyAccountRow,
   settings: WorkspaceSettingsRecord,
-  connection: ConnectionRow,
   deps: ProcessScrapeRunDeps,
 ): Promise<{ demo: boolean; client: ApifyClient; token: string } | { error: string; invalidate?: boolean }> {
-  const demoWorkspace = settings.demoMode || isDemoMode() || connection.status === "demo";
+  const demoWorkspace =
+    settings.demoMode || isDemoMode() || account.status === "demo";
   if (demoWorkspace) {
     return {
       demo: true,
@@ -333,27 +366,29 @@ async function prepareApifyClient(
       token: "apify_api_demo_local",
     };
   }
-  if (!connection.secretCiphertext) {
-    return { error: "No Apify key connected. Replace the key in Scraping or enable demo mode." };
+  if (!account.secretCiphertext) {
+    return {
+      error: `No Apify key stored for account “${account.label}”. Replace the key in Scraping or enable demo mode.`,
+      invalidate: true,
+    };
   }
   let token: string;
   try {
-    token = decryptSecret(connection.secretCiphertext, {
-      workspaceId: connection.workspaceId,
-      connectionId: connection.id,
-      provider: connection.provider,
-      masterKey: env.OPENEDEN_MASTER_KEY,
-    });
+    token = decryptAccountToken(account, account.workspaceId);
   } catch {
     return {
-      error: "Stored Apify key could not be decrypted. Replace the key in Scraping.",
+      error: `Stored Apify key for account “${account.label}” could not be decrypted. Replace the key in Scraping.`,
       invalidate: true,
     };
   }
   if (token.startsWith("apify_api_demo_")) {
     return { demo: true, client: deps.apifyClient ?? new MockApifyClient(), token };
   }
-  return { demo: false, client: deps.apifyClient ?? getApifyClient({ demoMode: false, token }), token };
+  return {
+    demo: false,
+    client: deps.apifyClient ?? getApifyClient({ demoMode: false, token }),
+    token,
+  };
 }
 
 export async function processScrapeRun(
@@ -835,9 +870,34 @@ export async function processScrapeRun(
           datasetId: run.datasetId,
         });
       }
-      const prepared = await prepareApifyClient(settings, connection, deps);
+      const pinnedAccount = run.connectionId
+        ? await getApifyAccountRow(workspaceId, run.connectionId)
+        : await getApifyAccountRow(workspaceId, connection.id);
+      if (!pinnedAccount) {
+        const msg =
+          "The Apify account that started this run is no longer available; in-flight runs stay pinned to their starting account and are never restarted on another key.";
+        markStep("Decrypt key", "failed", msg);
+        addLog("error", msg);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: msg,
+          creators: run.creators,
+          postsScanned: run.postsScanned,
+          postsNew: run.postsNew,
+          postsByPlatform: run.postsByPlatform ?? plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+          actor: run.actor,
+          apifyRunId: run.apifyRunId,
+          datasetId: run.datasetId,
+        });
+      }
+      const prepared = await prepareAccountApifyClient(pinnedAccount, settings, deps);
       if ("error" in prepared) {
-        if (prepared.invalidate) await markConnectionInvalid(connection.id);
+        if (prepared.invalidate) {
+          await markConnectionInvalid(workspaceId, pinnedAccount.id, new Error(prepared.error));
+        }
         markStep("Decrypt key", "failed", prepared.error);
         addLog("error", prepared.error);
         await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
@@ -875,13 +935,22 @@ export async function processScrapeRun(
         initialStatus: null,
         usageUsd: 0,
         error: storedRunIds[index] ? undefined : "Actor run was not recorded",
+        connectionId: pinnedAccount.id,
+        accountLabel: pinnedAccount.label,
+        accountLast4: pinnedAccount.last4,
+        token: prepared.token,
+        client: prepared.client,
+        demo: prepared.demo,
       }));
-      addLog("warn", "Resuming existing Apify run(s) — started actors are never auto-restarted");
+      addLog(
+        "warn",
+        `Resuming existing Apify run(s) on account “${pinnedAccount.label}” (••••${pinnedAccount.last4 ?? "????"}) — started actors are never auto-restarted or switched mid-run`,
+      );
       try {
         const resumedReserve = await reserveBudget({
           workspaceId,
           runId,
-          connectionId: connection.id,
+          connectionId: pinnedAccount.id,
           amountUsd: effectivePlanReserveUsd,
           now: nowFn(),
         });
@@ -998,34 +1067,139 @@ export async function processScrapeRun(
         6,
       );
 
-      // Reserve budget under a DB lock (idempotent hold).
+      const attemptedAccountIds = new Set<string>();
+      let holdAccountId: string | null = null;
+      let lastAccountBudgetError: AccountBudgetCapError | null = null;
+      let activeAccount: ApifyAccountRow | null = null;
+      let actorAccountId: string | null = null;
+
+      const updateRunAccount = async (account: ApifyAccountRow): Promise<void> => {
+        await pool
+          .query(
+            "update scrape_runs set connection_id = $1 where id = $2 and workspace_id = $3",
+            [account.id, runId, workspaceId],
+          )
+          .catch(() => undefined);
+        await pool
+          .query(
+            "update scrape_jobs set connection_id = $1, updated_at = now() where workspace_id = $2 and payload->>'runId' = $3",
+            [account.id, workspaceId, runId],
+          )
+          .catch(() => undefined);
+        run = {
+          ...run,
+          connectionId: account.id,
+          accountLabel: account.label,
+          accountLast4: account.last4,
+        };
+      };
+
+      const assignAccount = async (
+        requiredUsd: number,
+        requireClient = true,
+      ): Promise<
+        | { ok: true; account: ApifyAccountRow; client: ApifyClient; token: string; demo: boolean }
+        | { ok: false; error: string }
+      > => {
+        while (true) {
+          const selection = await selectApifyAccountForRun({
+            workspaceId,
+            requiredUsd,
+            excludeIds: attemptedAccountIds,
+            now: nowFn(),
+          });
+          if (!selection.account) {
+            const error =
+              lastAccountBudgetError && selection.accounts.length <= 1
+                ? lastAccountBudgetError.message
+                : (selection.message ??
+                  "All Apify accounts are exhausted, invalid, or rate-limited until an account is reset in Settings → Scraping.");
+            return { ok: false, error };
+          }
+          const account = selection.account;
+          try {
+            if (holdAccountId) {
+              const reassigned = await reassignBudgetHold({
+                workspaceId,
+                runId,
+                connectionId: account.id,
+                now: nowFn(),
+              });
+              if (reassigned.amountUsd > 0) reservedUsd = reassigned.amountUsd;
+            } else {
+              const reserved = await reserveBudget({
+                workspaceId,
+                runId,
+                connectionId: account.id,
+                amountUsd: requiredUsd,
+                now: nowFn(),
+              });
+              reservedUsd = reserved.amountUsd;
+            }
+            holdAccountId = account.id;
+          } catch (err) {
+            if (err instanceof AccountBudgetCapError) {
+              lastAccountBudgetError = err;
+              await markApifyAccountFailure(workspaceId, account.id, err, {
+                now: nowFn(),
+              }).catch(() => undefined);
+              attemptedAccountIds.add(account.id);
+              addLog(
+                "warn",
+                `Apify account “${account.label}” budget exhausted — trying next account`,
+              );
+              continue;
+            }
+            throw err;
+          }
+          const prepared = requireClient
+            ? await prepareAccountApifyClient(account, settings, deps)
+            : {
+                demo: false,
+                client: deps.apifyClient ?? new MockApifyClient(),
+                token: "",
+              };
+          if ("error" in prepared) {
+            await markApifyAccountFailure(
+              workspaceId,
+              account.id,
+              new Error(prepared.error),
+              {
+                now: nowFn(),
+                ...(prepared.invalidate ? { forcedStatus: "invalid" as const } : {}),
+              },
+            ).catch(() => undefined);
+            attemptedAccountIds.add(account.id);
+            addLog("warn", `Apify account “${account.label}” unavailable: ${prepared.error}`);
+            continue;
+          }
+          if (!actorAccountId) await updateRunAccount(account);
+          return { ok: true, account, ...prepared };
+        }
+      };
+
+      const apifyPlanPlatforms = plan.platforms.filter(
+        (entry) => !(youtubeTier1Result && entry.platform === "youtube"),
+      );
+
+      // Reserve budget under a DB lock (idempotent hold) on the selected account.
       markStep("Reserve budget", "running");
       await flush();
+      let assignment: Awaited<ReturnType<typeof assignAccount>>;
       try {
-        const reserved = await reserveBudget({
-          workspaceId,
-          runId,
-          connectionId: connection.id,
-          amountUsd: reserveAmountUsd,
-          now: nowFn(),
-        });
-        reservedUsd = reserved.amountUsd;
-        markStep("Reserve budget", "done");
-        addLog(
-          "info",
-          `Reserved $${reservedUsd.toFixed(2)} budget hold · ${plan.creatorsCount} creators across ${plan.platforms
-            .map((p) => p.platform)
-            .join(", ")}`,
+        assignment = await assignAccount(
+          reserveAmountUsd,
+          apifyPlanPlatforms.length > 0 || workspaceDemo,
         );
-        await flush({ reservedUsd, creators: plan.creatorsCount, postsByPlatform: plannedZeros });
       } catch (err) {
         if (!(err instanceof BudgetCapError)) throw err;
-        markStep("Reserve budget", "failed", err.message);
-        addLog("error", err.message);
+        const msg = sanitizeError(err);
+        markStep("Reserve budget", "failed", msg);
+        addLog("error", msg);
         await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
         return await finalize({
           status: "failed",
-          error: err.message,
+          error: msg,
           creators: plan.creatorsCount,
           postsScanned: 0,
           postsNew: 0,
@@ -1034,44 +1208,54 @@ export async function processScrapeRun(
           contributedCount: 0,
         });
       }
+      if (!assignment.ok) {
+        markStep("Reserve budget", "failed", assignment.error);
+        addLog("error", assignment.error);
+        await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
+        return await finalize({
+          status: "failed",
+          error: assignment.error,
+          creators: plan.creatorsCount,
+          postsScanned: 0,
+          postsNew: 0,
+          postsByPlatform: plannedZeros,
+          costUsd: 0,
+          contributedCount: 0,
+        });
+      }
+      activeAccount = assignment.account;
+      markStep("Reserve budget", "done");
+      addLog(
+        "info",
+        `Reserved $${reservedUsd.toFixed(2)} budget hold · ${plan.creatorsCount} creators across ${plan.platforms
+          .map((p) => p.platform)
+          .join(", ")} · Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"})`,
+      );
+      await flush({ reservedUsd, creators: plan.creatorsCount, postsByPlatform: plannedZeros });
 
-      // Decrypt key / choose client.
+      // Decrypt key / choose client for the selected account.
       markStep("Decrypt key", "running");
       await flush();
-      const apifyPlanPlatforms = plan.platforms.filter(
-        (entry) => !(youtubeTier1Result && entry.platform === "youtube"),
-      );
       if (apifyPlanPlatforms.length === 0 && !workspaceDemo) {
         client = deps.apifyClient ?? new MockApifyClient();
         token = "";
         demo = false;
         markStep("Decrypt key", "done", "YouTube Tier 1 RSS + API (no Apify actor needed)");
       } else {
-        const prepared = await prepareApifyClient(settings, connection, deps);
-        if ("error" in prepared) {
-          if (prepared.invalidate) await markConnectionInvalid(connection.id);
-          markStep("Decrypt key", "failed", prepared.error);
-          addLog("error", prepared.error);
-          await releaseBudgetHold({ workspaceId, runId, now: nowFn() }).catch(() => undefined);
-          return await finalize({
-            status: "failed",
-            error: prepared.error,
-            creators: plan.creatorsCount,
-            postsScanned: 0,
-            postsNew: 0,
-            postsByPlatform: plannedZeros,
-            costUsd: 0,
-            contributedCount: 0,
-          });
-        }
-        client = prepared.client;
-        token = prepared.token;
-        demo = prepared.demo;
+        client = assignment.client;
+        token = assignment.token;
+        demo = assignment.demo;
         markStep("Decrypt key", "done");
         if (demo) {
-          addLog("info", "Demo mode · mocked Apify client (no network, no external spend)");
+          addLog(
+            "info",
+            `Demo mode · mocked Apify client via account “${assignment.account.label}” (no network, no external spend)`,
+          );
         } else {
-          addLog("info", `Decrypted workspace Apify key (••••${connection.last4 ?? "????"}) in memory only`);
+          addLog(
+            "info",
+            `Using Apify account “${assignment.account.label}” (••••${assignment.account.last4 ?? "????"}) · priority ${assignment.account.priority} · key decrypted in memory only`,
+          );
         }
       }
       await flush();
@@ -1134,39 +1318,143 @@ export async function processScrapeRun(
           batch.actor,
           { includeReposts: batch.includeReposts },
         );
-        try {
-          const started = await client.startActorRun({
-            token,
-            actor: batch.actor,
-            input,
-            maxTotalChargeUsd: batch.reserveUsd,
-          });
-          state.runId = started.id;
-          state.datasetId = started.datasetId ?? null;
-          state.initialStatus = started.status;
-          state.usageUsd = started.usageTotalUsd ?? 0;
-          if (started.status === "FAILED" || started.status === "ABORTED" || started.status === "TIMED-OUT") {
-            state.status = "failed";
-            state.error = started.error ?? `Apify run ${started.status.toLowerCase()}`;
-            addLog("error", `Platform ${batch.platform} actor run failed: ${state.error}`);
-            if (isAuthError(state.error)) {
-              await markConnectionInvalid(connection.id);
+        while (true) {
+          if (!activeAccount || !client) {
+            let nextAssignment: Awaited<ReturnType<typeof assignAccount>>;
+            try {
+              nextAssignment = await assignAccount(reserveAmountUsd);
+            } catch (err) {
+              if (err instanceof BudgetCapError) {
+                nextAssignment = { ok: false, error: sanitizeError(err) };
+              } else {
+                throw err;
+              }
             }
-          } else {
-            state.status = "started";
+            if (!nextAssignment.ok) {
+              state.status = "failed";
+              state.error = nextAssignment.error;
+              addLog(
+                "error",
+                `Platform ${batch.platform} could not start: ${nextAssignment.error}`,
+              );
+              break;
+            }
+            activeAccount = nextAssignment.account;
+            client = nextAssignment.client;
+            token = nextAssignment.token;
+            demo = nextAssignment.demo;
             addLog(
               "info",
-              `Apify actor ${batch.actor} started · ${batch.targets.length} creators on ${batch.platform}${batch.since ? ` · since ${batch.since.toISOString()}` : " · backfill"} · maxTotalChargeUsd $${batch.reserveUsd.toFixed(2)} · run ${started.id}`,
+              `Rotated to Apify account “${nextAssignment.account.label}” (••••${nextAssignment.account.last4 ?? "????"}) for ${batch.platform}`,
             );
           }
-        } catch (err) {
-          const msg = sanitizeError(err);
-          state.status = "failed";
-          state.error = msg;
-          addLog("warn", `Platform ${batch.platform} failed to start: ${msg}`);
-          if (isAuthError(err)) {
-            await markConnectionInvalid(connection.id);
-            addLog("error", "Apify rejected the token — connection marked invalid");
+          const attemptAccount = activeAccount;
+          const attemptClient = client;
+          if (!attemptAccount || !attemptClient) {
+            state.status = "failed";
+            state.error = "No healthy Apify account available";
+            break;
+          }
+          try {
+            const started = await attemptClient.startActorRun({
+              token,
+              actor: batch.actor,
+              input,
+              maxTotalChargeUsd: batch.reserveUsd,
+            });
+            state.connectionId = attemptAccount.id;
+            state.accountLabel = attemptAccount.label;
+            state.accountLast4 = attemptAccount.last4;
+            state.token = token;
+            state.client = attemptClient;
+            state.demo = demo;
+            state.runId = started.id;
+            state.datasetId = started.datasetId ?? null;
+            state.initialStatus = started.status;
+            state.usageUsd = started.usageTotalUsd ?? 0;
+            if (
+              started.status === "FAILED" ||
+              started.status === "ABORTED" ||
+              started.status === "TIMED-OUT"
+            ) {
+              const terminalError = started.error ?? `Apify run ${started.status.toLowerCase()}`;
+              const terminalClassification = classifyApifyAccountFailure(terminalError);
+              if (terminalClassification.status) {
+                await markApifyAccountFailure(
+                  workspaceId,
+                  attemptAccount.id,
+                  terminalError,
+                  { now: nowFn() },
+                ).catch(() => undefined);
+                attemptedAccountIds.add(attemptAccount.id);
+                addLog(
+                  "warn",
+                  `Apify account “${attemptAccount.label}” ${terminalClassification.status} on ${batch.platform}: ${sanitizeError(terminalError)} — trying next account`,
+                );
+                activeAccount = null;
+                client = null;
+                token = "";
+                state.runId = null;
+                state.datasetId = null;
+                state.initialStatus = null;
+                state.connectionId = null;
+                state.token = undefined;
+                state.client = undefined;
+                state.status = "pending";
+                state.error = undefined;
+                continue;
+              }
+              await markApifyAccountSuccess(workspaceId, attemptAccount.id, {
+                now: nowFn(),
+              }).catch(() => undefined);
+              state.status = "failed";
+              state.error = terminalError;
+              addLog("error", `Platform ${batch.platform} actor run failed: ${state.error}`);
+              if (isAuthError(state.error)) {
+                await markConnectionInvalid(workspaceId, attemptAccount.id, new Error(state.error));
+              }
+            } else {
+              await markApifyAccountSuccess(workspaceId, attemptAccount.id, {
+                now: nowFn(),
+              }).catch(() => undefined);
+              if (!actorAccountId && state.runId) {
+                actorAccountId = attemptAccount.id;
+              }
+              state.status = "started";
+              addLog(
+                "info",
+                `Apify actor ${batch.actor} started on account “${attemptAccount.label}” · ${batch.targets.length} creators on ${batch.platform}${batch.since ? ` · since ${batch.since.toISOString()}` : " · backfill"} · maxTotalChargeUsd $${batch.reserveUsd.toFixed(2)} · run ${started.id}`,
+              );
+            }
+            break;
+          } catch (err) {
+            const classification = classifyApifyAccountFailure(err);
+            const msg = sanitizeError(err);
+            if (classification.status) {
+              await markApifyAccountFailure(workspaceId, attemptAccount.id, err, {
+                now: nowFn(),
+              }).catch(() => undefined);
+              attemptedAccountIds.add(attemptAccount.id);
+              const detail =
+                classification.status === "cooldown" && classification.retryAfterMs
+                  ? `cooldown ${Math.round(classification.retryAfterMs / 1000)}s`
+                  : classification.status;
+              addLog(
+                "warn",
+                `Apify account “${attemptAccount.label}” ${detail} on ${batch.platform}: ${msg} — trying next account`,
+              );
+              activeAccount = null;
+              client = null;
+              token = "";
+              continue;
+            }
+            state.status = "failed";
+            state.error = msg;
+            addLog("warn", `Platform ${batch.platform} failed to start: ${msg}`);
+            if (isAuthError(err)) {
+              await markConnectionInvalid(workspaceId, attemptAccount.id, err);
+            }
+            break;
           }
         }
         platformRuns.push(state);
@@ -1200,17 +1488,29 @@ export async function processScrapeRun(
         markStep("Start actor", "done");
       }
       await flush({ actor, apifyRunId: apifyRunIds, datasetId: datasetIds });
+      const startedWithClient = platformRuns.find((entry) => entry.client);
+      if (!client && startedWithClient?.client) {
+        client = startedWithClient.client;
+        token = startedWithClient.token ?? token;
+        demo = startedWithClient.demo ?? demo;
+      }
     }
 
-    if (!client) throw new Error("Apify client was not initialised");
+    if (!client) {
+      // Every platform batch failed before an Apify run was started; the
+      // failure message was already recorded and finalised above.
+      throw new Error("Apify client was not initialised");
+    }
 
-    // 2) Poll non-terminal actor runs with bounded backoff.
+    // 2) Poll non-terminal actor runs with bounded backoff. In-flight runs stay
+    // pinned to the account that started each Apify run id.
     markStep("Poll dataset", "running");
     await flush();
 
     for (const entry of platformRuns) {
       if (entry.status === "failed" || !entry.runId) continue;
-      if (resumed && demo) {
+      const entryDemo = entry.demo ?? demo;
+      if (resumed && entryDemo) {
         entry.status = "succeeded";
         entry.usageUsd = entry.usageUsd || DEMO_RUN_COST_USD;
         continue;
@@ -1224,30 +1524,52 @@ export async function processScrapeRun(
         }
         continue;
       }
+      const entryClient = entry.client ?? client;
+      const entryToken = entry.token ?? token;
+      const entryConnectionId = entry.connectionId ?? run.connectionId ?? null;
       let st: ApifyRunStatus | null = null;
       const pollStarted = Date.now();
       let interval = pollIntervalDefault;
       let retries = 0;
+      let nextSleepOverride: number | null = null;
       while (true) {
         if (Date.now() - pollStarted > maxWaitMs) {
           entry.status = "failed";
           entry.error = "Timed out waiting for Apify run";
           break;
         }
-        await sleep(interval);
-        interval = Math.min(15000, Math.max(interval + 1, Math.round(interval * 1.5)));
+        const sleepMs = nextSleepOverride ?? interval;
+        nextSleepOverride = null;
+        await sleep(sleepMs);
+        if (sleepMs === interval) {
+          interval = Math.min(15000, Math.max(interval + 1, Math.round(interval * 1.5)));
+        }
         try {
-          st = await client.getRun(entry.runId, token);
+          st = await entryClient.getRun(entry.runId, entryToken);
           retries = 0;
         } catch (err) {
           if (isRetryableError(err) && retries < 5) {
             retries += 1;
+            const classification = classifyApifyAccountFailure(err);
+            const retryAfter = extractRetryAfterMs(err, nowFn().getTime());
+            if (classification.status && entryConnectionId) {
+              await markApifyAccountFailure(workspaceId, entryConnectionId, err, {
+                now: nowFn(),
+              }).catch(() => undefined);
+              addLog(
+                "warn",
+                `Apify account rate-limited while polling run ${entry.runId} — honoring Retry-After without switching keys`,
+              );
+            }
+            if (retryAfter !== null) nextSleepOverride = Math.max(0, retryAfter);
             continue;
           }
           const msg = sanitizeError(err);
           entry.status = "failed";
           entry.error = msg;
-          if (isAuthError(err)) await markConnectionInvalid(connection.id);
+          if (isAuthError(err) && entryConnectionId) {
+            await markConnectionInvalid(workspaceId, entryConnectionId, err);
+          }
           break;
         }
         if (isTerminalStatus(st.status)) break;
@@ -1261,7 +1583,9 @@ export async function processScrapeRun(
         } else {
           entry.status = "failed";
           entry.error = st.error ?? `Apify run ${st.status.toLowerCase()}`;
-          if (isAuthError(entry.error)) await markConnectionInvalid(connection.id);
+          if (isAuthError(entry.error) && entryConnectionId) {
+            await markConnectionInvalid(workspaceId, entryConnectionId, new Error(entry.error));
+          }
         }
       }
     }
@@ -1364,24 +1688,41 @@ export async function processScrapeRun(
         continue;
       }
       let rawItems: Record<string, unknown>[] = [];
+      const entryDemo = entry.demo ?? demo;
+      const entryClient = entry.client ?? client;
+      const entryToken = entry.token ?? token;
+      const entryConnectionId = entry.connectionId ?? run.connectionId ?? null;
+      const fetchWithRetry = async (datasetId: string): Promise<Record<string, unknown>[]> => {
+        let attempt = 0;
+        while (true) {
+          try {
+            return await entryClient.fetchDatasetItems(datasetId, entryToken);
+          } catch (err) {
+            if (isRetryableError(err) && attempt < 4) {
+              attempt += 1;
+              const retryAfter = extractRetryAfterMs(err, nowFn().getTime());
+              const classification = classifyApifyAccountFailure(err);
+              if (classification.status && entryConnectionId) {
+                await markApifyAccountFailure(workspaceId, entryConnectionId, err, {
+                  now: nowFn(),
+                }).catch(() => undefined);
+              }
+              const delay =
+                retryAfter !== null && retryAfter > 0
+                  ? retryAfter
+                  : Math.min(5000, Math.max(1, pollIntervalDefault) * 2 ** attempt);
+              await sleep(delay);
+              continue;
+            }
+            throw err;
+          }
+        }
+      };
       try {
         if (deps.useClientDataset) {
           if (!entry.datasetId) throw new Error("Dataset id missing");
-          let attempt = 0;
-          while (true) {
-            try {
-              rawItems = await client.fetchDatasetItems(entry.datasetId, token);
-              break;
-            } catch (err) {
-              if (isRetryableError(err) && attempt < 4) {
-                attempt += 1;
-                await sleep(Math.min(5000, Math.max(1, pollIntervalDefault) * 2 ** attempt));
-                continue;
-              }
-              throw err;
-            }
-          }
-        } else if (demo) {
+          rawItems = await fetchWithRetry(entry.datasetId);
+        } else if (entryDemo) {
           rawItems = buildDemoDatasetItems({
             platform: entry.platform,
             actor: entry.actor,
@@ -1391,20 +1732,7 @@ export async function processScrapeRun(
           });
         } else {
           if (!entry.datasetId) throw new Error("Dataset id missing");
-          let attempt = 0;
-          while (true) {
-            try {
-              rawItems = await client.fetchDatasetItems(entry.datasetId, token);
-              break;
-            } catch (err) {
-              if (isRetryableError(err) && attempt < 4) {
-                attempt += 1;
-                await sleep(Math.min(5000, Math.max(1, pollIntervalDefault) * 2 ** attempt));
-                continue;
-              }
-              throw err;
-            }
-          }
+          rawItems = await fetchWithRetry(entry.datasetId);
         }
       } catch (err) {
         const msg = sanitizeError(err);
@@ -1412,7 +1740,9 @@ export async function processScrapeRun(
         entry.status = "failed";
         entry.error = msg;
         addLog("warn", `Dataset fetch failed for ${entry.platform}: ${msg}`);
-        if (isAuthError(err)) await markConnectionInvalid(connection.id);
+        if (isAuthError(err) && entryConnectionId) {
+          await markConnectionInvalid(workspaceId, entryConnectionId, err);
+        }
         continue;
       }
 

@@ -17,6 +17,34 @@ export class BudgetCapError extends Error {
   }
 }
 
+export class AccountBudgetCapError extends BudgetCapError {
+  readonly accountId: string | null;
+  readonly accountLabel: string | null;
+
+  constructor(
+    usedUsd: number,
+    capUsd: number,
+    requestedUsd: number,
+    accountLabel?: string | null,
+    accountId?: string | null,
+    message?: string,
+  ) {
+    super(
+      usedUsd,
+      capUsd,
+      requestedUsd,
+      message ??
+        `Budget cap reached for Apify account${accountLabel ? ` “${accountLabel}”` : ""}: $${usedUsd.toFixed(2)} of $${capUsd.toFixed(2)} used this month` +
+          (requestedUsd > 0 ? `, and this run needs $${requestedUsd.toFixed(2)} reserved.` : ".") +
+          " Rotate to another account or raise the account cap in Settings → Scraping.",
+    );
+    this.name = "AccountBudgetCapError";
+    this.code = "ACCOUNT_BUDGET_CAP";
+    this.accountId = accountId ?? null;
+    this.accountLabel = accountLabel ?? null;
+  }
+}
+
 export class DailyBudgetCapError extends BudgetCapError {
   constructor(usedUsd: number, capUsd: number, requestedUsd: number) {
     super(usedUsd, capUsd, requestedUsd, dailyBudgetCapErrorMessage(usedUsd, capUsd, requestedUsd));

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { GuardrailsSnapshot } from "@/lib/scraping/types";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 import type {
   ActorOverrideMap,
   LibrarySettingsView,
@@ -216,6 +217,34 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     });
   }
 
+  function handleAccountsChange(next: PublicApifyAccount[]) {
+    setSnap((prev) => {
+      const primary = next[0];
+      const connection = primary
+        ? {
+            ...prev.connection,
+            label: primary.label,
+            status: primary.status,
+            last4: primary.last4,
+            maskedKey: primary.maskedKey,
+            hasKey: primary.hasKey,
+            budgetCapUsd: primary.budgetCapUsd ?? prev.connection.budgetCapUsd,
+          }
+        : prev.connection;
+      const capUsd = connection.budgetCapUsd;
+      return {
+        ...prev,
+        accounts: next,
+        connection,
+        apify: {
+          ...prev.apify,
+          capUsd,
+          percent: capUsd > 0 ? Math.min(100, (prev.apify.spendUsd / capUsd) * 100) : 0,
+        },
+      };
+    });
+  }
+
   function handleLibraryChange(next: LibrarySettingsView) {
     setSnap((prev) => ({
       ...prev,
@@ -282,8 +311,10 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           <OutlierRulesCard draft={draft} onChange={patchDraft} />
           <ApifyCard
             connection={snap.connection}
+            accounts={snap.accounts}
             apify={snap.apify}
             onConnectionChange={handleConnectionChange}
+            onAccountsChange={handleAccountsChange}
             notify={notify}
           />
           <YouTubeCard

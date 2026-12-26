@@ -947,6 +947,7 @@ export async function createCreatorForWorkspace(
     .select({ id: providerConnections.id, actorConfig: providerConnections.actorConfig })
     .from(providerConnections)
     .where(eq(providerConnections.workspaceId, params.workspaceId))
+    .orderBy(providerConnections.priority, providerConnections.createdAt, providerConnections.id)
     .limit(1);
   const connectionId = connection?.id ?? null;
   const actor = getPlatformActor(platform, connection?.actorConfig ?? null);

@@ -1,4 +1,5 @@
 import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 export type RunTrigger = "scheduled" | "manual" | "onboarding" | "auto";
@@ -43,6 +44,9 @@ export interface PublicRun {
   logs: RunLog[];
   steps: RunStep[];
   actor: string | null;
+  connectionId: string | null;
+  accountLabel: string | null;
+  accountLast4: string | null;
   apifyRunId: string | null;
   datasetId: string | null;
   createdAt: string;
@@ -178,6 +182,7 @@ export interface ScrapingSnapshot {
   runs: PublicRun[];
   platforms: PlatformCard[];
   connection: PublicConnection;
+  accounts: PublicApifyAccount[];
   library: LibrarySummary;
   guardrails: GuardrailsSnapshot;
   demoMode: boolean;
@@ -199,10 +204,13 @@ export interface TestConnectionResponse {
   demo: boolean;
   last4?: string | null;
   testedAt?: string;
+  account?: PublicApifyAccount;
+  accounts?: PublicApifyAccount[];
 }
 
 export interface ConnectionResponse {
   connection: PublicConnection;
+  accounts?: PublicApifyAccount[];
 }
 
 export interface ActorsResponse {

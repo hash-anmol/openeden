@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
@@ -14,6 +14,7 @@ import {
 } from "@/lib/scraping/run-plan";
 import { nextDailyRunAt } from "@/lib/scraping/time";
 import { getScrapingGuardrails } from "@/server/scraping/guardrails";
+import { listPublicApifyAccounts } from "@/server/scraping/apify-accounts";
 import { budgetWindow } from "@/lib/scraping/budget-math";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import {
@@ -100,6 +101,7 @@ export async function ensureWorkspaceConnection(workspaceId: string): Promise<En
     .where(
       and(eq(providerConnections.workspaceId, workspaceId), eq(providerConnections.provider, "apify")),
     )
+    .orderBy(asc(providerConnections.priority), asc(providerConnections.createdAt), asc(providerConnections.id))
     .limit(1);
   if (!connection) {
     const demo = settings.demoMode || isDemoMode();
@@ -126,6 +128,7 @@ export async function ensureWorkspaceConnection(workspaceId: string): Promise<En
           eq(providerConnections.provider, "apify"),
         ),
       )
+      .orderBy(asc(providerConnections.priority), asc(providerConnections.createdAt), asc(providerConnections.id))
       .limit(1);
   }
   if (!connection) throw new Error("Could not load provider connection");
@@ -141,7 +144,7 @@ export function toPublicConnection(row: ProviderConnectionRow): PublicSettingsCo
     last4: row.last4,
     maskedKey: maskSecret(row.last4),
     hasKey: Boolean(row.secretCiphertext),
-    budgetCapUsd: Number(row.budgetCapUsd),
+    budgetCapUsd: Number(row.budgetCapUsd ?? 5),
     testedAt: row.testedAt ? row.testedAt.toISOString() : null,
     actorConfig: normalizeActorOverrides(row.actorConfig),
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
@@ -200,6 +203,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     library,
     youtube,
     guardrails,
+    accounts,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -236,6 +240,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
     getPublicYouTubeSettings(input.workspaceId),
     getScrapingGuardrails(input.workspaceId, now),
+    listPublicApifyAccounts(input.workspaceId, { now }),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -300,6 +305,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     settings: buildSettingsView(settingsRow, capUsd),
     platforms,
     connection: toPublicConnection(connectionRow),
+    accounts,
     youtube,
     apify: { spendUsd, capUsd, percent },
     library,
@@ -515,8 +521,8 @@ export async function updateWorkspaceSettings(
         .update(providerConnections)
         .set({
           status: patch.demoMode
-            ? sql`case when ${providerConnections.status} = 'invalid' then ${providerConnections.status} else 'demo' end`
-            : sql`case when ${providerConnections.status} = 'demo' then 'connected' else ${providerConnections.status} end`,
+            ? sql`case when ${providerConnections.status} in ('invalid', 'exhausted', 'cooldown', 'disabled') then ${providerConnections.status} else 'demo' end`
+            : sql`case when ${providerConnections.status} = 'demo' then 'active' else ${providerConnections.status} end`,
           updatedAt: now,
         })
         .where(
@@ -719,7 +725,12 @@ export async function testApifyConnection(input: {
     const nextStatus = result.ok
       ? demo || connection.status === "demo"
         ? "demo"
-        : "connected"
+        : connection.status === "cooldown" ||
+            connection.status === "exhausted" ||
+            connection.status === "disabled" ||
+            connection.status === "active"
+          ? "active"
+          : "connected"
       : connection.status === "demo"
         ? "demo"
         : "invalid";
@@ -728,6 +739,10 @@ export async function testApifyConnection(input: {
       .set({
         status: nextStatus,
         testedAt: result.ok ? now : connection.testedAt,
+        enabled: result.ok ? true : connection.enabled,
+        cooldownUntil: result.ok ? null : connection.cooldownUntil,
+        lastError: result.ok ? null : connection.lastError,
+        lastErrorAt: result.ok ? null : connection.lastErrorAt,
         updatedAt: now,
       })
       .where(eq(providerConnections.id, connection.id));
@@ -793,6 +808,10 @@ export async function replaceApifyConnection(input: {
     updates.last4 = encrypted.last4;
     updates.status = demo ? "demo" : "connected";
     updates.testedAt = now;
+    updates.enabled = true;
+    updates.cooldownUntil = null;
+    updates.lastError = null;
+    updates.lastErrorAt = null;
   }
   if (cap !== null) {
     updates.budgetCapUsd = cap.toFixed(4);

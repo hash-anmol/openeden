@@ -24,12 +24,20 @@ export const providerConnections = pgTable(
     last4: text("last4"),
     status: text("status").notNull().default("connected"),
     testedAt: timestamp("tested_at", { withTimezone: true }),
-    budgetCapUsd: numeric("budget_cap_usd", { precision: 10, scale: 4 }).notNull().default("5"),
+    budgetCapUsd: numeric("budget_cap_usd", { precision: 10, scale: 4 }).default("5"),
     actorConfig: jsonb("actor_config").$type<Record<string, { actor?: string; enabled?: boolean }>>().notNull().default({}),
+    priority: integer("priority").notNull().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+    cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+    lastError: text("last_error"),
+    lastErrorAt: timestamp("last_error_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("provider_connections_workspace_provider_unique").on(t.workspaceId, t.provider)],
+  (t) => [
+    index("provider_connections_workspace_provider_idx").on(t.workspaceId, t.provider),
+    index("provider_connections_priority_idx").on(t.workspaceId, t.provider, t.priority),
+  ],
 );
 
 export const trackingConfigs = pgTable(
@@ -157,6 +165,9 @@ export const usageEvents = pgTable(
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id").notNull(),
     runId: text("run_id").references(() => scrapeRuns.id, { onDelete: "set null" }),
+    connectionId: text("connection_id").references(() => providerConnections.id, {
+      onDelete: "set null",
+    }),
     kind: text("kind").notNull(),
     amountUsd: numeric("amount_usd", { precision: 10, scale: 6 }).notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
@@ -165,5 +176,6 @@ export const usageEvents = pgTable(
   (t) => [
     uniqueIndex("usage_events_idempotency_unique").on(t.idempotencyKey),
     index("usage_events_workspace_idx").on(t.workspaceId),
+    index("usage_events_connection_idx").on(t.workspaceId, t.connectionId, t.createdAt),
   ],
 );

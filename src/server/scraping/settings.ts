@@ -105,7 +105,10 @@ export async function ensureConnection(workspaceId: string): Promise<{
   if (!settings) throw new NotFoundError("Workspace settings not found");
 
   let res = await pool.query(
-    "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+    `select * from provider_connections
+      where workspace_id = $1 and provider = 'apify'
+      order by priority asc, created_at asc, id asc
+      limit 1`,
     [workspaceId],
   );
   if (!res.rows[0]) {
@@ -114,7 +117,7 @@ export async function ensureConnection(workspaceId: string): Promise<{
       `insert into provider_connections
          (id, workspace_id, provider, label, status, last4, key_version, budget_cap_usd, actor_config, tested_at, created_at, updated_at)
        values ($1, $2, 'apify', 'Apify', $3, null, 1, $4, $5::jsonb, null, now(), now())
-       on conflict (workspace_id, provider) do nothing`,
+       on conflict (id) do nothing`,
       [
         `conn-${workspaceId}-apify`,
         workspaceId,
@@ -124,7 +127,10 @@ export async function ensureConnection(workspaceId: string): Promise<{
       ],
     );
     res = await pool.query(
-      "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+      `select * from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1`,
       [workspaceId],
     );
   }
@@ -307,6 +313,10 @@ export async function updateConnectionSettings(input: {
             tested_at = $5,
             budget_cap_usd = $6,
             label = $7,
+            enabled = true,
+            cooldown_until = null,
+            last_error = null,
+            last_error_at = null,
             updated_at = now()
       where id = $8 and workspace_id = $9`,
     [
@@ -492,13 +502,26 @@ export async function testApifyConnection(input: {
     const nextStatus = result.ok
       ? demoMode || connection.status === "demo"
         ? "demo"
-        : "connected"
+        : connection.status === "cooldown" ||
+            connection.status === "exhausted" ||
+            connection.status === "disabled" ||
+            connection.status === "active"
+          ? "active"
+          : "connected"
       : connection.status === "demo"
         ? "demo"
         : "invalid";
     await pool.query(
-      "update provider_connections set status = $1, tested_at = $2, updated_at = now() where id = $3",
-      [nextStatus, result.ok ? now.toISOString() : connection.testedAt, connection.id],
+      `update provider_connections
+          set status = $1,
+              tested_at = $2,
+              enabled = true,
+              cooldown_until = null,
+              last_error = case when $4 then null else last_error end,
+              last_error_at = case when $4 then null else last_error_at end,
+              updated_at = now()
+        where id = $3`,
+      [nextStatus, result.ok ? now.toISOString() : connection.testedAt, connection.id, result.ok],
     );
   }
 

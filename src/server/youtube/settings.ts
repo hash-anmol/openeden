@@ -100,7 +100,8 @@ async function loadApifyKeyAvailability(workspaceId: string, demoMode: boolean):
   const res = await pool.query(
     `select secret_ciphertext, status
        from provider_connections
-      where workspace_id = $1 and provider = 'apify'
+      where workspace_id = $1 and provider = 'apify' and enabled = true
+      order by priority asc, created_at asc, id asc
       limit 1`,
     [workspaceId],
   );
@@ -258,9 +259,8 @@ export async function saveYouTubeSettings(
         "select id from provider_connections where workspace_id = $1 and provider = $2 limit 1",
         [input.workspaceId, YOUTUBE_PROVIDER],
       );
-      const connectionId = existing.rows[0]
-        ? String(existing.rows[0].id)
-        : `conn-${input.workspaceId}-youtube`;
+      const existingId = existing.rows[0] ? String(existing.rows[0].id) : null;
+      const connectionId = existingId ?? `conn-${input.workspaceId}-youtube`;
       if (keyAction.type === "set") {
         const encrypted = encryptSecret(keyAction.key, {
           workspaceId: input.workspaceId,
@@ -268,39 +268,51 @@ export async function saveYouTubeSettings(
           provider: YOUTUBE_PROVIDER,
           masterKey: env.OPENEDEN_MASTER_KEY,
         });
+        if (existingId) {
+          await client.query(
+            `update provider_connections
+                set secret_ciphertext = $2,
+                    key_version = $3,
+                    last4 = $4,
+                    status = 'connected',
+                    tested_at = now(),
+                    updated_at = now()
+              where id = $1`,
+            [existingId, encrypted.ciphertext, encrypted.keyVersion, encrypted.last4],
+          );
+        } else {
+          await client.query(
+            `insert into provider_connections
+               (id, workspace_id, provider, label, secret_ciphertext, key_version, last4, status,
+                tested_at, budget_cap_usd, actor_config, created_at, updated_at)
+             values ($1, $2, $3, 'YouTube Data API', $4, $5, $6, 'connected', now(), '0', '{}'::jsonb, now(), now())`,
+            [
+              connectionId,
+              input.workspaceId,
+              YOUTUBE_PROVIDER,
+              encrypted.ciphertext,
+              encrypted.keyVersion,
+              encrypted.last4,
+            ],
+          );
+        }
+      } else if (existingId) {
         await client.query(
-          `insert into provider_connections
-             (id, workspace_id, provider, label, secret_ciphertext, key_version, last4, status,
-              tested_at, budget_cap_usd, actor_config, created_at, updated_at)
-           values ($1, $2, $3, 'YouTube Data API', $4, $5, $6, 'connected', now(), '0', '{}'::jsonb, now(), now())
-           on conflict (workspace_id, provider) do update
-             set secret_ciphertext = excluded.secret_ciphertext,
-                 key_version = excluded.key_version,
-                 last4 = excluded.last4,
-                 status = 'connected',
-                 tested_at = now(),
-                 updated_at = now()`,
-          [
-            connectionId,
-            input.workspaceId,
-            YOUTUBE_PROVIDER,
-            encrypted.ciphertext,
-            encrypted.keyVersion,
-            encrypted.last4,
-          ],
+          `update provider_connections
+              set secret_ciphertext = null,
+                  last4 = null,
+                  status = 'unset',
+                  tested_at = null,
+                  updated_at = now()
+            where id = $1`,
+          [existingId],
         );
       } else {
         await client.query(
           `insert into provider_connections
              (id, workspace_id, provider, label, secret_ciphertext, key_version, last4, status,
               tested_at, budget_cap_usd, actor_config, created_at, updated_at)
-           values ($1, $2, $3, 'YouTube Data API', null, 1, null, 'unset', null, '0', '{}'::jsonb, now(), now())
-           on conflict (workspace_id, provider) do update
-             set secret_ciphertext = null,
-                 last4 = null,
-                 status = 'unset',
-                 tested_at = null,
-                 updated_at = now()`,
+           values ($1, $2, $3, 'YouTube Data API', null, 1, null, 'unset', null, '0', '{}'::jsonb, now(), now())`,
           [connectionId, input.workspaceId, YOUTUBE_PROVIDER],
         );
       }

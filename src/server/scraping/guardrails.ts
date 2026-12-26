@@ -83,7 +83,10 @@ export async function getProjectedBackfillPreview(input: {
       [input.workspaceId],
     ),
     pool.query(
-      "select actor_config from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+      `select actor_config from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1`,
       [input.workspaceId],
     ),
   ]);

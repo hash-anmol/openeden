@@ -117,7 +117,12 @@ export function applyActorConfigToPlatforms(
 
 export function connectionPill(status: string): { label: string; className: string } {
   if (status === "demo") return { label: "Demo key", className: "pill green" };
-  if (status === "connected") return { label: "Connected · encrypted", className: "pill green" };
+  if (status === "connected" || status === "active") {
+    return { label: "Connected · encrypted", className: "pill green" };
+  }
+  if (status === "cooldown") return { label: "Cooling down", className: "pill amber" };
+  if (status === "exhausted") return { label: "Budget exhausted", className: "pill amber" };
+  if (status === "disabled") return { label: "Disabled", className: "pill gray" };
   if (status === "invalid") return { label: "Invalid key", className: "pill amber" };
   return { label: status || "Not connected", className: "pill gray" };
 }
