@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { BrandMark } from "@/components/BrandMark";
 import { Icon } from "@/components/ui";
 import { DemoModeBanner } from "@/components/DemoModeBanner";
 
@@ -52,7 +53,7 @@ export function AppShell({
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="sb-top">
           <Link href="/discover" className="sb-brand">
-            <span className="sb-brand-mark"><Icon name="sparkle" size={16} /></span>
+            <span className="sb-brand-mark"><BrandMark size={16} /></span>
             <span className="sb-brand-name">OpenEden</span>
             <span className="sb-brand-oss">OSS</span>
           </Link>
