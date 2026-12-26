@@ -18,7 +18,7 @@ import {
   STEP_NAMES,
 } from "@/lib/scraping/constants";
 import { roundUsd } from "@/lib/scraping/budget-math";
-import { plannedPlatformMap, type ScrapeTarget } from "@/lib/scraping/run-plan";
+import { estimatePlatformReserveUsd, plannedPlatformMap, type ScrapeTarget } from "@/lib/scraping/run-plan";
 import type { PublicRun, RunLog, RunLogEntry, RunStep } from "@/lib/scraping/types";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
 import { BudgetCapError } from "@/server/scraping/errors";
@@ -29,6 +29,7 @@ import {
   type WorkspaceSettingsRecord,
 } from "@/server/scraping/settings";
 import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
+import { loadAccountWatermarks, type AccountWatermarkState } from "@/server/scraping/watermarks";
 import { enqueue, QUEUE } from "./queue";
 import { getYouTubeRuntimeConfig } from "@/server/youtube/settings";
 import { fetchYouTubeTier1Items, type YouTubeTier1Result } from "@/server/youtube/tier1";
@@ -57,6 +58,7 @@ export interface ProcessScrapeRunResult {
   skipped?: boolean;
   error?: string;
   postsNew?: number;
+  skippedDuplicates?: number;
   costUsd?: number;
 }
 
@@ -71,9 +73,70 @@ interface PlatformRunState {
   status: "pending" | "started" | "succeeded" | "failed";
   initialStatus: ApifyRunStatus["status"] | null;
   usageUsd: number;
+  since?: Date;
+  includeReposts?: boolean;
   tier1?: boolean;
   tier1Items?: NormalizedDatasetItem[];
   error?: string;
+}
+
+export interface ScrapeBatch {
+  platform: Platform;
+  actor: string;
+  isFallback: boolean;
+  maxItems: number;
+  targets: ScrapeTarget[];
+  reserveUsd: number;
+  since?: Date;
+  includeReposts: boolean;
+}
+
+function normalizeTargetHandle(handle: string): string {
+  return (handle ?? "").trim().replace(/^@+/, "").toLowerCase();
+}
+
+export function buildScrapeBatches(
+  entries: { platform: Platform; actor: string; isFallback: boolean; maxItems: number; targets: ScrapeTarget[] }[],
+  watermarks: Map<string, AccountWatermarkState>,
+): ScrapeBatch[] {
+  const batches: ScrapeBatch[] = [];
+  for (const entry of entries) {
+    const groups = new Map<
+      string,
+      { targets: ScrapeTarget[]; since?: Date; includeReposts: boolean }
+    >();
+    for (const target of entry.targets) {
+      const watermark = watermarks.get(target.accountId);
+      const since = watermark?.since;
+      const includeReposts = Boolean(target.includeReposts);
+      const key = `${since ? since.toISOString() : "backfill"}|${includeReposts ? "reposts" : "no-reposts"}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = { targets: [], since, includeReposts };
+        groups.set(key, group);
+      }
+      group.targets.push(target);
+    }
+    for (const group of groups.values()) {
+      const maxItems = Math.max(1, ...group.targets.map((target) => target.maxItems || 200));
+      batches.push({
+        platform: entry.platform,
+        actor: entry.actor,
+        isFallback: entry.isFallback,
+        maxItems,
+        targets: group.targets,
+        since: group.since,
+        includeReposts: group.includeReposts,
+        reserveUsd: estimatePlatformReserveUsd(
+          entry.platform,
+          group.targets.length,
+          maxItems,
+          entry.actor,
+        ),
+      });
+    }
+  }
+  return batches;
 }
 
 interface RunUpdate {
@@ -84,6 +147,7 @@ interface RunUpdate {
   creators?: number;
   postsScanned?: number;
   postsNew?: number;
+  skippedDuplicates?: number;
   postsByPlatform?: Record<string, number>;
   costUsd?: number | string;
   reservedUsd?: number | string;
@@ -105,6 +169,7 @@ const RUN_COLUMNS: Record<keyof RunUpdate, { col: string; json?: boolean }> = {
   creators: { col: "creators" },
   postsScanned: { col: "posts_scanned" },
   postsNew: { col: "posts_new" },
+  skippedDuplicates: { col: "skipped_duplicates" },
   postsByPlatform: { col: "posts_by_platform", json: true },
   costUsd: { col: "cost_usd" },
   reservedUsd: { col: "reserved_usd" },
@@ -339,6 +404,7 @@ export async function processScrapeRun(
     creators: number;
     postsScanned: number;
     postsNew: number;
+    skippedDuplicates?: number;
     postsByPlatform: Record<string, number>;
     costUsd: number;
     contributedCount: number;
@@ -348,12 +414,13 @@ export async function processScrapeRun(
   }): Promise<ProcessScrapeRunResult> => {
     const finished = nowFn();
     const durationMs = Math.max(0, finished.getTime() - startedAt.getTime());
+    const skippedDuplicates = params.skippedDuplicates ?? 0;
     if (params.status === "failed") {
       addLog("error", `Run failed · ${params.error ?? "Unknown error"}`);
     } else {
       addLog(
         "ok",
-        `Done · ${params.postsNew} new posts · $${params.costUsd.toFixed(2)} · ${formatDurationMs(durationMs)}`,
+        `Done · ${params.postsNew} new posts · ${skippedDuplicates} skipped duplicates · $${params.costUsd.toFixed(2)} · ${formatDurationMs(durationMs)}`,
       );
       if (params.contributedCount > 0) {
         addLog("info", `${params.contributedCount} public posts contributed to OpenEden Library`);
@@ -367,6 +434,7 @@ export async function processScrapeRun(
       creators: params.creators,
       postsScanned: params.postsScanned,
       postsNew: params.postsNew,
+      skippedDuplicates,
       postsByPlatform: params.postsByPlatform,
       costUsd: params.costUsd,
       reservedUsd,
@@ -397,6 +465,7 @@ export async function processScrapeRun(
       status: params.status,
       error: params.error ?? undefined,
       postsNew: params.postsNew,
+      skippedDuplicates,
       costUsd: params.costUsd,
     };
   };
@@ -404,6 +473,19 @@ export async function processScrapeRun(
   try {
     const { plan, settings, connection } = await buildWorkspaceRunPlan(workspaceId);
     const plannedZeros = plannedPlatformMap(plan);
+    const targetAccountIds = plan.platforms.flatMap((entry) =>
+      entry.targets.map((target) => target.accountId),
+    );
+    const watermarks = await loadAccountWatermarks(targetAccountIds);
+    const batches = buildScrapeBatches(plan.platforms, watermarks);
+    const batchReserveTotal = roundUsd(
+      batches.reduce((sum, batch) => sum + batch.reserveUsd, 0),
+      6,
+    );
+    const effectivePlanReserveUsd = roundUsd(
+      Math.max(plan.reserveUsd, batchReserveTotal),
+      6,
+    );
     let platformRuns: PlatformRunState[] = [];
     let client: ApifyClient | null = null;
     let token = "";
@@ -457,12 +539,14 @@ export async function processScrapeRun(
       demo = prepared.demo;
       const storedRunIds = parseStoredIds(run.apifyRunId);
       const storedDatasetIds = parseStoredIds(run.datasetId);
-      platformRuns = plan.platforms.map((entry, index) => ({
-        platform: entry.platform,
-        actor: entry.actor,
-        targets: entry.targets,
-        reserveUsd: entry.reserveUsd,
-        maxItems: entry.maxItems,
+      platformRuns = batches.map((batch, index) => ({
+        platform: batch.platform,
+        actor: batch.actor,
+        targets: batch.targets,
+        reserveUsd: batch.reserveUsd,
+        maxItems: batch.maxItems,
+        since: batch.since,
+        includeReposts: batch.includeReposts,
         runId: storedRunIds[index] ?? null,
         datasetId: storedDatasetIds[index] ?? null,
         status: storedRunIds[index] ? "started" : "failed",
@@ -476,7 +560,7 @@ export async function processScrapeRun(
           workspaceId,
           runId,
           connectionId: connection.id,
-          amountUsd: plan.reserveUsd,
+          amountUsd: effectivePlanReserveUsd,
           now: nowFn(),
         });
         reservedUsd = resumedReserve.amountUsd;
@@ -539,6 +623,8 @@ export async function processScrapeRun(
                 bio: target.bio,
                 avatarUrl: target.avatarUrl,
                 followers: target.followers,
+                since: watermarks.get(target.accountId)?.since,
+                seenVideoIds: watermarks.get(target.accountId)?.seenPostIds,
               })),
               deps: { now: nowFn() },
             });
@@ -555,7 +641,10 @@ export async function processScrapeRun(
         }
       }
       const youtubeTier1Discount = youtubeTier1Result && youtubeEntry ? youtubeEntry.reserveUsd : 0;
-      const reserveAmountUsd = roundUsd(Math.max(0, plan.reserveUsd - youtubeTier1Discount), 6);
+      const reserveAmountUsd = roundUsd(
+        Math.max(0, effectivePlanReserveUsd - youtubeTier1Discount),
+        6,
+      );
 
       // Reserve budget under a DB lock (idempotent hold).
       markStep("Reserve budget", "running");
@@ -635,39 +724,69 @@ export async function processScrapeRun(
       }
       await flush();
 
-      // Start one Apify actor run per enabled platform with tracked creators.
+      // Start one Apify actor run per scrape window batch. Never mix new
+      // backfill creators (since = undefined) with incremental creators.
       markStep("Start actor", "running");
       await flush();
       platformRuns = [];
-      for (const entry of plan.platforms) {
+      for (const batch of batches) {
+        if (youtubeTier1Result && batch.platform === "youtube") {
+          if (!platformRuns.some((entry) => entry.platform === "youtube" && entry.tier1)) {
+            const youtubeTargetEntry = plan.platforms.find((entry) => entry.platform === "youtube");
+            platformRuns.push({
+              platform: "youtube",
+              actor: batch.actor,
+              targets: youtubeTargetEntry?.targets ?? batch.targets,
+              reserveUsd: 0,
+              maxItems: batch.maxItems,
+              runId: null,
+              datasetId: null,
+              status: "succeeded",
+              initialStatus: null,
+              usageUsd: 0,
+              tier1: true,
+              tier1Items: youtubeTier1Result.items,
+            });
+          }
+          continue;
+        }
         const state: PlatformRunState = {
-          platform: entry.platform,
-          actor: entry.actor,
-          targets: entry.targets,
-          reserveUsd: entry.reserveUsd,
-          maxItems: entry.maxItems,
+          platform: batch.platform,
+          actor: batch.actor,
+          targets: batch.targets,
+          reserveUsd: batch.reserveUsd,
+          maxItems: batch.maxItems,
+          since: batch.since,
+          includeReposts: batch.includeReposts,
           runId: null,
           datasetId: null,
           status: "pending",
           initialStatus: null,
           usageUsd: 0,
         };
-        if (youtubeTier1Result && entry.platform === "youtube") {
-          state.status = "succeeded";
-          state.tier1 = true;
-          state.tier1Items = youtubeTier1Result.items;
-          platformRuns.push(state);
-          continue;
-        }
-        const adapter = getAdapter(entry.platform);
-        const handles = entry.targets.map((t) => t.handle).filter(Boolean);
-        const input = adapter.buildInput(handles, entry.maxItems, undefined, entry.actor);
+        const adapter = getAdapter(batch.platform);
+        const handles = batch.targets
+          .map((target) => {
+            if (batch.platform === "linkedin") {
+              const storedProfileUrl = (target.profileUrl ?? "").trim();
+              return storedProfileUrl || target.handle;
+            }
+            return target.handle;
+          })
+          .filter(Boolean);
+        const input = adapter.buildInput(
+          handles,
+          batch.maxItems,
+          batch.since,
+          batch.actor,
+          { includeReposts: batch.includeReposts },
+        );
         try {
           const started = await client.startActorRun({
             token,
-            actor: entry.actor,
+            actor: batch.actor,
             input,
-            maxTotalChargeUsd: entry.reserveUsd,
+            maxTotalChargeUsd: batch.reserveUsd,
           });
           state.runId = started.id;
           state.datasetId = started.datasetId ?? null;
@@ -676,7 +795,7 @@ export async function processScrapeRun(
           if (started.status === "FAILED" || started.status === "ABORTED" || started.status === "TIMED-OUT") {
             state.status = "failed";
             state.error = started.error ?? `Apify run ${started.status.toLowerCase()}`;
-            addLog("error", `Platform ${entry.platform} actor run failed: ${state.error}`);
+            addLog("error", `Platform ${batch.platform} actor run failed: ${state.error}`);
             if (isAuthError(state.error)) {
               await markConnectionInvalid(connection.id);
             }
@@ -684,14 +803,14 @@ export async function processScrapeRun(
             state.status = "started";
             addLog(
               "info",
-              `Apify actor ${entry.actor} started · ${entry.targets.length} creators on ${entry.platform} · maxTotalChargeUsd $${entry.reserveUsd.toFixed(2)} · run ${started.id}`,
+              `Apify actor ${batch.actor} started · ${batch.targets.length} creators on ${batch.platform}${batch.since ? ` · since ${batch.since.toISOString()}` : " · backfill"} · maxTotalChargeUsd $${batch.reserveUsd.toFixed(2)} · run ${started.id}`,
             );
           }
         } catch (err) {
           const msg = sanitizeError(err);
           state.status = "failed";
           state.error = msg;
-          addLog("warn", `Platform ${entry.platform} failed to start: ${msg}`);
+          addLog("warn", `Platform ${batch.platform} failed to start: ${msg}`);
           if (isAuthError(err)) {
             await markConnectionInvalid(connection.id);
             addLog("error", "Apify rejected the token — connection marked invalid");
@@ -848,9 +967,47 @@ export async function processScrapeRun(
     const normalized: NormalizedDatasetItem[] = [];
     const fetchErrors: { platform: string; error: string }[] = [];
     const fetchNow = nowFn();
+    const targetStateByKey = new Map<string, AccountWatermarkState>();
+    for (const entry of plan.platforms) {
+      for (const target of entry.targets) {
+        const state = watermarks.get(target.accountId);
+        if (state) {
+          targetStateByKey.set(
+            `${entry.platform}:${normalizeTargetHandle(target.handle)}`,
+            state,
+          );
+        }
+      }
+    }
+    let preFilterSkippedDuplicates = 0;
+    const shouldSkipSeenOrOld = (
+      platform: Platform,
+      item: NormalizedDatasetItem,
+      entry: PlatformRunState,
+    ): boolean => {
+      const handle = normalizeTargetHandle(item.creator.handle || item.account.handle);
+      const state =
+        targetStateByKey.get(`${platform}:${handle}`) ??
+        (entry.targets.length === 1 ? watermarks.get(entry.targets[0].accountId) : undefined);
+      if (!state) return false;
+      if (state.seenPostIds.has(item.post.platformPostId)) return true;
+      if (state.since) {
+        const posted = new Date(item.post.postedAt);
+        if (!Number.isNaN(posted.getTime()) && posted.getTime() < state.since.getTime()) {
+          return true;
+        }
+      }
+      return false;
+    };
     for (const entry of polledSucceeded) {
       if (entry.tier1) {
-        normalized.push(...(entry.tier1Items ?? []));
+        for (const item of entry.tier1Items ?? []) {
+          if (shouldSkipSeenOrOld(entry.platform, item, entry)) {
+            preFilterSkippedDuplicates += 1;
+            continue;
+          }
+          normalized.push(item);
+        }
         continue;
       }
       let rawItems: Record<string, unknown>[] = [];
@@ -915,7 +1072,13 @@ export async function processScrapeRun(
             workspaceId,
             asOf: fetchNow,
           });
-          if (item) normalized.push(item);
+          if (item) {
+            if (shouldSkipSeenOrOld(entry.platform, item, entry)) {
+              preFilterSkippedDuplicates += 1;
+              continue;
+            }
+            normalized.push(item);
+          }
         } catch {
           // tolerate malformed individual items
         }
@@ -926,6 +1089,7 @@ export async function processScrapeRun(
       scanned: 0,
       created: 0,
       updated: 0,
+      skippedDuplicates: 0,
       warnings: 0,
       byPlatform: {},
     };
@@ -948,13 +1112,14 @@ export async function processScrapeRun(
       }
     }
 
+    upsertResult.skippedDuplicates += preFilterSkippedDuplicates;
     const postsByPlatform: Record<string, number> = { ...plannedZeros };
     for (const [platform, counts] of Object.entries(upsertResult.byPlatform)) {
       postsByPlatform[platform] = counts.scanned;
     }
     addLog(
       "info",
-      `Normalized ${upsertResult.scanned} posts · ${upsertResult.created} new · ${upsertResult.updated} updated${
+      `Normalized ${upsertResult.scanned} posts · ${upsertResult.created} new · ${upsertResult.updated} updated · ${upsertResult.skippedDuplicates} skipped duplicates${
         upsertResult.warnings ? ` · ${upsertResult.warnings} adapter warnings` : ""
       }`,
     );
@@ -971,6 +1136,7 @@ export async function processScrapeRun(
     await flush({
       postsScanned: upsertResult.scanned,
       postsNew: upsertResult.created,
+      skippedDuplicates: upsertResult.skippedDuplicates,
       postsByPlatform,
       apifyRunId: joinIds(platformRuns.map((p) => p.runId)),
       datasetId: joinIds(platformRuns.map((p) => p.datasetId)),
@@ -1081,6 +1247,7 @@ export async function processScrapeRun(
       creators: plan.creatorsCount,
       postsScanned: upsertResult.scanned,
       postsNew: upsertResult.created,
+      skippedDuplicates: upsertResult.skippedDuplicates,
       postsByPlatform,
       costUsd: settlement.settledUsd,
       contributedCount,

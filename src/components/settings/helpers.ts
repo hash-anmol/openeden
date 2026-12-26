@@ -102,7 +102,14 @@ export function applyActorConfigToPlatforms(
 ): SettingsPlatformView[] {
   return platforms.map((platform) => {
     const entry = actorConfig[platform.key];
-    const actor = entry?.actor === platform.fallbackActor ? platform.fallbackActor : platform.primaryActor;
+    const knownSlugs = new Set([
+      platform.primaryActor,
+      platform.fallbackActor,
+      ...(platform.actorOptions ?? []).map((option) => option.slug),
+    ]);
+    const requested = entry?.actor;
+    const actor =
+      requested && knownSlugs.has(requested) ? requested : platform.primaryActor;
     const enabled = entry?.enabled !== false;
     return { ...platform, actor, enabled };
   });

@@ -1,5 +1,5 @@
 import type { Platform } from "@/lib/adapters/registry";
-import { PLATFORM_ORDER, PLATFORMS } from "@/lib/adapters/registry";
+import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS } from "@/lib/adapters/registry";
 
 export type ActorOverrides = Record<string, { actor?: string; enabled?: boolean } | string>;
 
@@ -17,6 +17,8 @@ export interface PlanConfigInput {
   maxItems: number;
   actor?: string | null;
   enabled: boolean;
+  includeReposts?: boolean;
+  profileUrl?: string | null;
 }
 
 export interface ScrapeTarget {
@@ -31,6 +33,8 @@ export interface ScrapeTarget {
   followers: number;
   medianViews: number | null;
   maxItems: number;
+  includeReposts?: boolean;
+  profileUrl?: string | null;
 }
 
 export interface PlatformPlanEntry {
@@ -92,7 +96,7 @@ export function resolvePlatformActor(platform: Platform, overrides: ActorOverrid
   const entry = overrides[platform];
   const candidate =
     typeof entry === "string" ? entry : entry && typeof entry === "object" ? entry.actor : undefined;
-  if (candidate === meta.actor || candidate === meta.fallback) return candidate;
+  if (candidate && isSupportedPlatformActor(platform, candidate)) return candidate;
   return meta.actor;
 }
 
@@ -158,6 +162,8 @@ export function buildRunPlan(input: {
         followers: c.followers ?? 0,
         medianViews: c.medianViews ?? null,
         maxItems: c.maxItems || input.defaultMaxItems || 200,
+        includeReposts: c.includeReposts ?? false,
+        profileUrl: c.profileUrl ?? null,
       }));
     if (!targets.length) continue;
 

@@ -103,10 +103,21 @@ export interface AdapterContext {
   asOf?: Date;
 }
 
+export interface BuildInputOptions {
+  includeReposts?: boolean;
+  includeReplies?: boolean;
+}
+
 export interface PlatformAdapter {
   readonly platform: Platform;
   readonly metadata: PlatformInfo;
   readonly actors: { primary: ActorSpec; fallback: ActorSpec };
-  buildInput(targets: string[], maxItems: number, since?: Date, actor?: string): Record<string, unknown>;
+  buildInput(
+    targets: string[],
+    maxItems: number,
+    since?: Date,
+    actor?: string,
+    options?: BuildInputOptions,
+  ): Record<string, unknown>;
   normalizeDatasetItem(raw: Record<string, unknown>, context: AdapterContext): NormalizedDatasetItem | null;
 }

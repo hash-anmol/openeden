@@ -186,6 +186,15 @@ export const workspaceSettings = pgTable("workspace_settings", {
   })
     .notNull()
     .default("0.05"),
+  instagramTranscriptActor: text("instagram_transcript_actor")
+    .notNull()
+    .default("firsthand/instagram-reel-transcripts"),
+  instagramTranscriptCostCapUsd: numeric("instagram_transcript_cost_cap_usd", {
+    precision: 10,
+    scale: 4,
+  })
+    .notNull()
+    .default("0.05"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

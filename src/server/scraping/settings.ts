@@ -1,7 +1,7 @@
 import { pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
-import { PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
+import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import { getApifyClient } from "@/lib/apify/client";
 import {
   buildRunPlan,
@@ -137,7 +137,7 @@ export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigIn
   const res = await pool.query(
     `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
             a.creator_id, a.handle as account_handle, a.followers, a.median_views,
-            a.enabled as account_enabled,
+            a.enabled as account_enabled, a.include_reposts, a.profile_url,
             c.name as creator_name, c.bio, c.avatar_url
        from tracking_configs tc
        left join creator_platform_accounts a on a.id = tc.account_id
@@ -165,6 +165,8 @@ export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigIn
       medianViews: row.median_views === null || row.median_views === undefined ? null : Number(row.median_views),
       maxItems: Number(row.max_items ?? 200),
       enabled: Boolean(row.enabled) && accountEnabled && Boolean(row.account_id),
+      includeReposts: Boolean(row.include_reposts),
+      profileUrl: row.profile_url ? String(row.profile_url) : null,
     };
   });
 }
@@ -320,9 +322,9 @@ export async function updateActorConfig(
     const meta = PLATFORMS[platform];
     const next = { ...merged[platform], ...entry };
     if (next.actor !== undefined) {
-      if (next.actor !== meta.actor && next.actor !== meta.fallback) {
+      if (!isSupportedPlatformActor(platform, next.actor)) {
         throw new ValidationError(
-          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback).`,
+          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback), or a supported value actor.`,
         );
       }
     }

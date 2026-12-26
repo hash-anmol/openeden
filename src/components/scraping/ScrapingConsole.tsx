@@ -235,8 +235,12 @@ export function ScrapingConsole({
           if (p.key !== platformKey) return p;
           name = p.name;
           const entry = config[p.key] ?? {};
-          const actor =
-            entry.actor === p.primaryActor || entry.actor === p.fallbackActor ? entry.actor : p.actor;
+          const knownSlugs = new Set([
+            p.primaryActor,
+            p.fallbackActor,
+            ...(p.actorOptions ?? []).map((option) => option.slug),
+          ]);
+          const actor = entry.actor && knownSlugs.has(entry.actor) ? entry.actor : p.actor;
           return {
             ...p,
             enabled: next,

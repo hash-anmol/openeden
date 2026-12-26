@@ -25,6 +25,21 @@ import type { UnknownRecord } from "./common";
 const metadata = PLATFORMS.linkedin;
 const ACTOR_PRIMARY = metadata.actor;
 const ACTOR_FALLBACK = metadata.fallback;
+const ACTOR_ROW_FINCH = "rowfinch/linkedin-posts-scraper";
+
+type LinkedInProfileSubtype = "in" | "company" | "school" | "showcase";
+
+function detectLinkedInSubtype(profileUrl?: string, typeHint?: string): LinkedInProfileSubtype {
+  if (profileUrl) {
+    const pathMatch = profileUrl.match(/linkedin\.com\/(in|company|school|showcase)(?:\/|$)/i);
+    if (pathMatch) return pathMatch[1].toLowerCase() as LinkedInProfileSubtype;
+  }
+  const lowerType = (typeHint ?? "").toLowerCase();
+  if (lowerType.includes("company")) return "company";
+  if (lowerType.includes("school")) return "school";
+  if (lowerType.includes("showcase")) return "showcase";
+  return "in";
+}
 
 function cleanUrl(value?: string): string | undefined {
   if (!value) return undefined;
@@ -167,9 +182,10 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     author.url,
     raw.authorUrl,
   );
-  const isCompany =
-    (firstString(author.type, author.kind, raw.authorType) ?? "").toLowerCase() === "company" ||
-    Boolean(profileUrlCandidate && /\/company\//i.test(profileUrlCandidate));
+  const profileSubtype = detectLinkedInSubtype(
+    profileUrlCandidate,
+    firstString(author.type, author.kind, raw.authorType),
+  );
 
   let handleRaw = firstString(
     raw.authorPublicIdentifier,
@@ -357,7 +373,7 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
     author.follower_count,
   );
   const profileUrl = handle
-    ? `https://www.linkedin.com/${isCompany ? "company" : "in"}/${handle}/`
+    ? `https://www.linkedin.com/${profileSubtype}/${handle}/`
     : (cleanUrl(profileUrlCandidate) ?? null);
   const verified = firstBoolean(
     author.verified,
@@ -460,16 +476,40 @@ export const linkedinAdapter: PlatformAdapter = {
       unit: metadata.unit,
     },
   },
-  buildInput(targets, maxItems, since, actor) {
+  buildInput(targets, maxItems, since, actor, options) {
+    const resolvedActor = typeof actor === "string" ? actor : undefined;
+    const resolvedOptions =
+      actor && typeof actor === "object"
+        ? (actor as unknown as { includeReposts?: boolean })
+        : typeof options === "boolean"
+          ? { includeReposts: options }
+          : options;
     const urls = Array.from(new Set(targets.map(targetUrl).filter(Boolean)));
     const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
-    if (actor === ACTOR_FALLBACK) {
+    const includeReposts =
+      resolvedOptions && typeof resolvedOptions.includeReposts === "boolean"
+        ? resolvedOptions.includeReposts
+        : true;
+    if (resolvedActor === ACTOR_ROW_FINCH) {
+      return {
+        targetUrls: urls,
+        maxPosts: perTarget,
+        postedLimit: "any",
+        includeReposts,
+        includeQuotePosts: true,
+        ...(since ? { postedLimitDate: since.toISOString() } : {}),
+      };
+    }
+    if (resolvedActor === ACTOR_FALLBACK) {
       return {
         urls,
         limitPerSource: perTarget,
         deepScrape: true,
         rawData: false,
         fetchDocumentDetails: false,
+        ...(resolvedOptions && typeof resolvedOptions.includeReposts === "boolean"
+          ? { includeReposts: resolvedOptions.includeReposts }
+          : {}),
         ...(since ? { scrapeUntil: since.toISOString() } : {}),
       };
     }
@@ -479,7 +519,7 @@ export const linkedinAdapter: PlatformAdapter = {
       scrapeReactions: false,
       scrapeComments: false,
       includeQuotePosts: true,
-      includeReposts: true,
+      includeReposts,
       ...(since ? { postedLimitDate: since.toISOString() } : {}),
     };
   },

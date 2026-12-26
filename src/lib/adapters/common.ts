@@ -195,7 +195,9 @@ export function handleFromTarget(target: string, platform: string): string {
     const url = new URL(raw);
     const segments = url.pathname.split("/").filter(Boolean);
     if (platform === "linkedin") {
-      const idx = segments.findIndex((s) => s === "in" || s === "company" || s === "school");
+      const idx = segments.findIndex(
+        (s) => s === "in" || s === "company" || s === "school" || s === "showcase",
+      );
       if (idx >= 0 && segments[idx + 1]) return cleanHandle(segments[idx + 1]);
       return "";
     }

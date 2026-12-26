@@ -191,7 +191,8 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
         return;
       }
       applyActorConfig(data.actorConfig);
-      const label = actor === platform?.fallbackActor ? "Fallback" : "Recommended";
+      const option = platform?.actorOptions?.find((item) => item.slug === actor);
+      const label = option?.label ?? (actor === platform?.fallbackActor ? "Fallback" : "Recommended");
       notify(`${platform?.name ?? platformKey} actor set to ${actor} (${label})`);
       router.refresh();
     } catch {

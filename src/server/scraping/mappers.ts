@@ -30,6 +30,7 @@ export function mapRunRow(row: Record<string, unknown>): PublicRun {
     creators: num(row.creators),
     postsScanned: num(row.posts_scanned),
     postsNew: num(row.posts_new),
+    skippedDuplicates: num(row.skipped_duplicates),
     postsByPlatform,
     costUsd: num(row.cost_usd),
     reservedUsd: num(row.reserved_usd),

@@ -108,13 +108,19 @@ export function normalizePlatform(value: unknown): Platform | null {
   return null;
 }
 
-export function creatorProfileUrl(platform: Platform, handle: string): string {
+export type LinkedInProfileSubtype = "in" | "company" | "school" | "showcase";
+
+export function creatorProfileUrl(
+  platform: Platform,
+  handle: string,
+  linkedinSubtype: LinkedInProfileSubtype = "in",
+): string {
   const h = handle.replace(/^@+/, "");
   switch (platform) {
     case "x":
       return `https://x.com/${h}`;
     case "linkedin":
-      return `https://www.linkedin.com/in/${h}`;
+      return `https://www.linkedin.com/${linkedinSubtype}/${h}`;
     case "instagram":
       return `https://www.instagram.com/${h}`;
     case "youtube":
@@ -221,6 +227,7 @@ export function normalizeCreatorHandle(
   }
 
   let candidate = "";
+  let linkedinSubtype: LinkedInProfileSubtype = "in";
 
   if (looksLikeProfileUrl(raw)) {
     const candidateUrl = URL_SCHEME_PATTERN.test(raw) ? raw : `https://${raw}`;
@@ -257,9 +264,12 @@ export function normalizeCreatorHandle(
       }
       candidate = first.replace(/^@+/, "");
     } else if (platform === "linkedin") {
-      const dirs = ["in", "company", "school", "showcase"];
-      const dirIndex = segments.findIndex((seg) => dirs.includes(seg.toLowerCase()));
+      const dirs: LinkedInProfileSubtype[] = ["in", "company", "school", "showcase"];
+      const dirIndex = segments.findIndex((seg) =>
+        (dirs as string[]).includes(seg.toLowerCase()),
+      );
       if (dirIndex >= 0 && segments[dirIndex + 1]) {
+        linkedinSubtype = segments[dirIndex].toLowerCase() as LinkedInProfileSubtype;
         candidate = segments[dirIndex + 1];
       } else if (segments.length === 1 && !LINKEDIN_RESERVED.has(firstLower)) {
         candidate = first;
@@ -348,7 +358,7 @@ export function normalizeCreatorHandle(
     platform,
     handle,
     handleKey: handle,
-    profileUrl: creatorProfileUrl(platform, handle),
+    profileUrl: creatorProfileUrl(platform, handle, linkedinSubtype),
   };
 }
 

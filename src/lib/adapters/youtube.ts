@@ -404,7 +404,7 @@ export const youtubeAdapter: PlatformAdapter = {
       unit: metadata.unit,
     },
   },
-  buildInput(targets, maxItems, since, actor) {
+  buildInput(targets, maxItems, since, actor, _options) {
     const channelUrls = Array.from(new Set(targets.map(channelTargetUrl).filter(Boolean)));
     const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
     if (actor === ACTOR_FALLBACK) {

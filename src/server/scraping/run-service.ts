@@ -111,7 +111,7 @@ export async function createRunForWorkspace(
     const configRes = await client.query(
       `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
               a.creator_id, a.handle as account_handle, a.followers, a.median_views,
-              a.enabled as account_enabled,
+              a.enabled as account_enabled, a.include_reposts, a.profile_url,
               c.name as creator_name, c.bio, c.avatar_url
          from tracking_configs tc
          left join creator_platform_accounts a on a.id = tc.account_id
@@ -137,6 +137,8 @@ export async function createRunForWorkspace(
         medianViews: row.median_views === null || row.median_views === undefined ? null : Number(row.median_views),
         maxItems: Number(row.max_items ?? settings.maxPostsPerRun),
         enabled: Boolean(row.enabled) && accountEnabled && Boolean(row.account_id),
+        includeReposts: Boolean(row.include_reposts),
+        profileUrl: row.profile_url ? String(row.profile_url) : null,
       };
     });
     const overrides = normalizeActorOverrides({

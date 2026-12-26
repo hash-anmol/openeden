@@ -197,10 +197,11 @@ describe("adapter buildInput", () => {
     expect(minimum).toEqual({
       scrape: "tweets",
       urls: ["https://x.com/solo"],
-      max_items: 100,
+      max_items: 25,
       tweet_type: "all",
       search_sort: "Latest",
     });
+    expect(x.buildInput(["@solo"], 15, undefined).max_items).toBe(15);
     expect(minimum).not.toHaveProperty("since");
     expect(x.buildInput(["@solo"], 25, undefined, x.actors.fallback.slug)).toEqual({
       twitterHandles: ["solo"],

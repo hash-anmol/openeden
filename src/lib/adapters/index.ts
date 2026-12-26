@@ -1,5 +1,5 @@
 import type { ActorSpec, Platform, PlatformAdapter } from "./types";
-import { PLATFORMS } from "./registry";
+import { getPlatformActorOption, PLATFORMS } from "./registry";
 import { xAdapter } from "./x";
 import { linkedinAdapter } from "./linkedin";
 import { instagramAdapter } from "./instagram";
@@ -39,8 +39,20 @@ export function resolveAdapter(platform: string, actorSlug?: string | null): Res
 }
 
 export function getActorSpec(platform: string, actorSlug?: string | null): ActorSpec {
-  const { adapter, isFallback } = resolveAdapter(platform, actorSlug);
-  return isFallback ? adapter.actors.fallback : adapter.actors.primary;
+  const { adapter, actor, isFallback } = resolveAdapter(platform, actorSlug);
+  if (isFallback) return adapter.actors.fallback;
+  if (actor === adapter.metadata.actor) return adapter.actors.primary;
+  const option = getPlatformActorOption(adapter.platform, actor);
+  if (option) {
+    return {
+      slug: option.slug,
+      label: option.label,
+      priceNote: option.note,
+      price: option.price,
+      unit: option.unit,
+    };
+  }
+  return adapter.actors.primary;
 }
 
 export function listAdapters() {

@@ -104,6 +104,7 @@ export const scrapeRuns = pgTable(
     creators: integer("creators").notNull().default(0),
     postsScanned: integer("posts_scanned").notNull().default(0),
     postsNew: integer("posts_new").notNull().default(0),
+    skippedDuplicates: integer("skipped_duplicates").notNull().default(0),
     postsByPlatform: jsonb("posts_by_platform").$type<Record<string, number>>().notNull().default({}),
     costUsd: numeric("cost_usd", { precision: 10, scale: 4 }).notNull().default("0"),
     reservedUsd: numeric("reserved_usd", { precision: 10, scale: 4 }).notNull().default("0"),

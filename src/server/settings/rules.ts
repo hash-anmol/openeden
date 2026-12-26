@@ -1,5 +1,5 @@
 import { DEFAULT_RULES, type OutlierRules } from "@/lib/scoring";
-import { PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
+import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import type { ActorOverride, ActorOverrideMap } from "./types";
 
 export class SettingsValidationError extends Error {
@@ -319,9 +319,9 @@ export function validateActorConfigPatch(
     const next: ActorOverride = { ...merged[platform] };
     if (entry.actor !== undefined) {
       const actor = typeof entry.actor === "string" ? entry.actor.trim() : "";
-      if (actor !== meta.actor && actor !== meta.fallback) {
+      if (!isSupportedPlatformActor(platform, actor)) {
         throw new SettingsValidationError(
-          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback).`,
+          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback), or a supported value actor.`,
         );
       }
       next.actor = actor;

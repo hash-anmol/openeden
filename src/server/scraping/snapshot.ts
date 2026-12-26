@@ -79,6 +79,7 @@ export async function getScrapingSnapshot(
       actor,
       primaryActor: meta.actor,
       fallbackActor: meta.fallback,
+      actorOptions: meta.actorOptions,
       actorChoice: actor,
       usingFallback: actor === meta.fallback && meta.fallback !== meta.actor,
       enabled: isPlatformOn(platform, overrides),

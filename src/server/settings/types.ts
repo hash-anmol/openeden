@@ -1,4 +1,4 @@
-import type { Platform } from "@/lib/adapters/registry";
+import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
 import type { OutlierRules } from "@/lib/scoring";
 import type { ActiveYouTubeStrategy, YouTubeStrategySetting } from "@/lib/youtube/config";
 
@@ -38,6 +38,7 @@ export interface SettingsPlatformView {
   actor: string;
   primaryActor: string;
   fallbackActor: string;
+  actorOptions: PlatformActorOption[];
   enabled: boolean;
   price: string;
   unit: string;

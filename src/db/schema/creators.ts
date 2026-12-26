@@ -54,6 +54,8 @@ export const creatorPlatformAccounts = pgTable(
     maxViews: integer("max_views"),
     medianLikes: integer("median_likes"),
     lastScrapedAt: timestamp("last_scraped_at", { withTimezone: true }),
+    newestPostAt: timestamp("newest_post_at", { withTimezone: true }),
+    newestPostId: text("newest_post_id"),
     enabled: boolean("enabled").notNull().default(true),
     frequency: text("frequency").notNull().default("Daily"),
     maxPosts: integer("max_posts").notNull().default(200),

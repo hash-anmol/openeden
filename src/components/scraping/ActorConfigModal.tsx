@@ -107,21 +107,36 @@ export function ActorConfigModal({
           </button>
         </div>
         <div className="modal-body">
-          <div className="field-block" role="radiogroup" aria-label="Primary actor">
-            <label>Primary actor</label>
-            {actorRow(
-              platform.primaryActor,
-              "Recommended",
-              platform.note,
-              `${platform.price} / ${platform.unit}`,
-              slugify(platform.primaryActor),
-            )}
-            {actorRow(
-              platform.fallbackActor,
-              "Fallback",
-              "Same normalized fields; switch if the primary is rate-limited or you prefer it.",
-              "—",
-              slugify(platform.fallbackActor),
+          <div className="field-block" role="radiogroup" aria-label="Apify actor">
+            <label>Apify actor</label>
+            {(platform.actorOptions && platform.actorOptions.length
+              ? platform.actorOptions
+              : [
+                  {
+                    slug: platform.primaryActor,
+                    label: "Recommended",
+                    role: "primary" as const,
+                    price: platform.price,
+                    unit: platform.unit,
+                    note: platform.note,
+                  },
+                  {
+                    slug: platform.fallbackActor,
+                    label: "Fallback",
+                    role: "fallback" as const,
+                    price: "—",
+                    unit: platform.unit,
+                    note: "Same normalized fields; switch if the primary is rate-limited or you prefer it.",
+                  },
+                ]
+            ).map((option) =>
+              actorRow(
+                option.slug,
+                option.label,
+                option.note,
+                `${option.price} / ${option.unit}`,
+                slugify(option.slug),
+              ),
             )}
           </div>
           <div className="field-block">

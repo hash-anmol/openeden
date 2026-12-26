@@ -7,13 +7,14 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pool } from "@/lib/db";
-import { env } from "@/lib/env";
+import { env, isDemoMode } from "@/lib/env";
 import { decryptSecret } from "@/lib/crypto";
 import { getApifyClient, waitForRun, type ApifyClient } from "@/lib/apify/client";
 import { BudgetCapError } from "@/server/scraping/errors";
 import { releaseBudgetHold, reserveBudget, settleBudget } from "@/server/scraping/budget";
 import type { TranscriptSegment, TranscriptSource } from "@/lib/youtube/transcript";
 import {
+  buildDemoInstagramTranscript,
   buildDemoTranscript,
   extractTranscriptFromApifyItems,
   parseSubtitleText,
@@ -74,6 +75,9 @@ interface PostRow {
 
 const DEFAULT_CAPTION_TIMEOUT_MS = 8000;
 const MAX_CAPTION_BYTES = 2_500_000;
+
+export const DEFAULT_INSTAGRAM_TRANSCRIPT_ACTOR = "firsthand/instagram-reel-transcripts";
+export const DEFAULT_INSTAGRAM_TRANSCRIPT_COST_CAP_USD = 0.05;
 
 function normalizeSegmentArray(value: unknown): TranscriptSegment[] {
   if (!Array.isArray(value)) return [];
@@ -536,11 +540,46 @@ function buildTranscriptActorInput(videoId: string): Record<string, unknown> {
   };
 }
 
+function buildInstagramTranscriptActorInput(reelUrl: string): Record<string, unknown> {
+  return {
+    reelUrls: [reelUrl],
+    maxItems: 1,
+    includeSegments: true,
+    includeSrt: false,
+  };
+}
+
+async function loadInstagramTranscriptRuntime(workspaceId: string): Promise<{
+  actor: string;
+  costCapUsd: number;
+  demoMode: boolean;
+}> {
+  const res = await pool.query(
+    `select instagram_transcript_actor, instagram_transcript_cost_cap_usd, demo_mode
+       from workspace_settings
+      where workspace_id = $1
+      limit 1`,
+    [workspaceId],
+  );
+  const row = res.rows[0];
+  const actorRaw = typeof row?.instagram_transcript_actor === "string"
+    ? row.instagram_transcript_actor.trim()
+    : "";
+  const capRaw = Number(row?.instagram_transcript_cost_cap_usd ?? DEFAULT_INSTAGRAM_TRANSCRIPT_COST_CAP_USD);
+  return {
+    actor: actorRaw || DEFAULT_INSTAGRAM_TRANSCRIPT_ACTOR,
+    costCapUsd:
+      Number.isFinite(capRaw) && capRaw > 0 ? capRaw : DEFAULT_INSTAGRAM_TRANSCRIPT_COST_CAP_USD,
+    demoMode: Boolean(row?.demo_mode) || isDemoMode(),
+  };
+}
+
 async function fetchTranscriptViaApify(input: {
   workspaceId: string;
   postId: string;
-  videoId: string;
   actor: string;
+  actorInput: Record<string, unknown>;
+  subject?: string;
   capUsd: number;
   deps: TranscriptFetchDeps;
   now: Date;
@@ -586,7 +625,7 @@ async function fetchTranscriptViaApify(input: {
     const started = await client.startActorRun({
       token,
       actor: input.actor,
-      input: buildTranscriptActorInput(input.videoId),
+      input: input.actorInput,
       maxTotalChargeUsd: input.capUsd,
     });
     startedId = started.id;
@@ -628,7 +667,8 @@ async function fetchTranscriptViaApify(input: {
     });
     const extracted = extractTranscriptFromApifyItems(items);
     if (!extracted) {
-      const message = "The transcript actor returned no usable captions for this video.";
+      const subject = input.subject ?? "video";
+      const message = `The transcript actor returned no usable captions for this ${subject}.`;
       throw new TranscriptServiceError("TRANSCRIPT_NOT_FOUND", message, 422, settlement.settledUsd);
     }
     return {
@@ -674,12 +714,79 @@ export async function fetchPostTranscript(input: {
   if (!post) {
     throw new TranscriptServiceError("POST_NOT_FOUND", "Post not found.", 404);
   }
-  if (post.platform !== "youtube") {
+  if (post.platform !== "youtube" && post.platform !== "instagram") {
     throw new TranscriptServiceError(
       "UNSUPPORTED_PLATFORM",
-      "On-demand transcripts are only available for YouTube posts.",
+      "On-demand transcripts are only available for YouTube and Instagram posts.",
       400,
     );
+  }
+
+  if (post.platform === "instagram") {
+    const runtime = await loadInstagramTranscriptRuntime(input.workspaceId);
+    const cached = await getCachedTranscript(post.id);
+    if (cached && cached.fullText.trim()) {
+      return { transcript: cached, cached: true, demo: runtime.demoMode };
+    }
+    if (runtime.demoMode) {
+      const demo = buildDemoInstagramTranscript({
+        postId: post.id,
+        title: post.title,
+        text: post.text,
+      });
+      const saved = await saveTranscriptRow({
+        postId: post.id,
+        source: "apify",
+        language: demo.language,
+        fullText: demo.fullText,
+        segments: demo.segments,
+        costUsd: 0,
+        error: null,
+        now,
+      });
+      return { transcript: saved, cached: false, demo: true };
+    }
+    const reelUrl =
+      post.url && /^https?:\/\//i.test(post.url)
+        ? post.url
+        : `https://www.instagram.com/reel/${encodeURIComponent(post.platformPostId)}/`;
+    try {
+      const apify = await fetchTranscriptViaApify({
+        workspaceId: input.workspaceId,
+        postId: post.id,
+        actor: runtime.actor,
+        actorInput: buildInstagramTranscriptActorInput(reelUrl),
+        subject: "reel",
+        capUsd: runtime.costCapUsd,
+        deps,
+        now,
+      });
+      const saved = await saveTranscriptRow({
+        postId: post.id,
+        source: "apify",
+        language: apify.content.language,
+        fullText: apify.content.fullText,
+        segments: apify.content.segments,
+        costUsd: apify.costUsd,
+        error: null,
+        now,
+      });
+      return { transcript: saved, cached: false, demo: false };
+    } catch (error) {
+      if (error instanceof TranscriptServiceError && error.code === "TRANSCRIPT_NOT_FOUND") {
+        await saveTranscriptRow({
+          postId: post.id,
+          source: "apify",
+          language: "en",
+          fullText: "",
+          segments: [],
+          costUsd: error.costUsd ?? 0,
+          error: error.message,
+          now,
+        }).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   const runtime = await getYouTubeRuntimeConfig(input.workspaceId);
@@ -748,8 +855,9 @@ export async function fetchPostTranscript(input: {
     const apify = await fetchTranscriptViaApify({
       workspaceId: input.workspaceId,
       postId: post.id,
-      videoId,
       actor: runtime.transcriptActor,
+      actorInput: buildTranscriptActorInput(videoId),
+      subject: "video",
       capUsd: runtime.transcriptCostCapUsd,
       deps,
       now,

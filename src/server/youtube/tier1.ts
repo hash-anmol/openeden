@@ -1,6 +1,7 @@
 import { pool } from "@/lib/db";
 import { getAdapter } from "@/lib/adapters";
 import type { NormalizedDatasetItem } from "@/lib/adapters/types";
+import { computeAccountSince } from "@/lib/scraping/watermark";
 import { resolveYouTubeChannelId } from "@/lib/youtube/channel-id";
 import {
   fetchYouTubeChannelStats,
@@ -22,6 +23,8 @@ export interface YouTubeTier1Target {
   bio?: string | null;
   avatarUrl?: string | null;
   followers?: number | null;
+  since?: Date;
+  seenVideoIds?: Iterable<string>;
 }
 
 export interface YouTubeTier1Result {
@@ -45,6 +48,14 @@ interface AccountRow {
   platformUserId: string | null;
   profileUrl: string | null;
   raw: unknown;
+  newestPostAt: Date | null;
+  lastScrapedAt: Date | null;
+}
+
+function toDateOrNull(value: unknown): Date | null {
+  if (value === null || value === undefined) return null;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 async function loadAccounts(accountIds: string[]): Promise<Map<string, AccountRow>> {
@@ -52,9 +63,11 @@ async function loadAccounts(accountIds: string[]): Promise<Map<string, AccountRo
   const map = new Map<string, AccountRow>();
   if (!unique.length) return map;
   const res = await pool.query(
-    `select id, platform_user_id, profile_url, raw
-       from creator_platform_accounts
-      where id = any($1::text[])`,
+    `select a.id, a.platform_user_id, a.profile_url, a.raw,
+            a.newest_post_at, a.last_scraped_at,
+            (select max(p.posted_at) from posts p where p.account_id = a.id) as max_posted_at
+       from creator_platform_accounts a
+      where a.id = any($1::text[])`,
     [unique],
   );
   for (const row of res.rows) {
@@ -63,7 +76,29 @@ async function loadAccounts(accountIds: string[]): Promise<Map<string, AccountRo
       platformUserId: row.platform_user_id ? String(row.platform_user_id) : null,
       profileUrl: row.profile_url ? String(row.profile_url) : null,
       raw: row.raw,
+      newestPostAt: toDateOrNull(row.newest_post_at) ?? toDateOrNull(row.max_posted_at),
+      lastScrapedAt: toDateOrNull(row.last_scraped_at),
     });
+  }
+  return map;
+}
+
+async function loadSeenVideoIds(accountIds: string[]): Promise<Map<string, Set<string>>> {
+  const unique = Array.from(new Set(accountIds.filter(Boolean)));
+  const map = new Map<string, Set<string>>();
+  if (!unique.length) return map;
+  const res = await pool.query(
+    `select account_id, platform_post_id
+       from posts
+      where platform = 'youtube' and account_id = any($1::text[])`,
+    [unique],
+  );
+  for (const row of res.rows) {
+    if (!row.account_id || !row.platform_post_id) continue;
+    const key = String(row.account_id);
+    const set = map.get(key) ?? new Set<string>();
+    set.add(String(row.platform_post_id));
+    map.set(key, set);
   }
   return map;
 }
@@ -117,7 +152,11 @@ export async function fetchYouTubeTier1Items(input: {
 }): Promise<YouTubeTier1Result> {
   const deps = input.deps ?? {};
   const runtime = await getYouTubeRuntimeConfig(input.workspaceId);
-  const accounts = await loadAccounts(input.targets.map((target) => target.accountId));
+  const accountIds = input.targets.map((target) => target.accountId);
+  const [accounts, seenVideoIdsByAccount] = await Promise.all([
+    loadAccounts(accountIds),
+    loadSeenVideoIds(accountIds),
+  ]);
   const warnings: string[] = [];
   const errors: string[] = [];
   const collected: {
@@ -158,7 +197,23 @@ export async function fetchYouTubeTier1Items(input: {
       if (!rss.errors.length && rss.error) errors.push(`@${target.handle}: ${rss.error}`);
       continue;
     }
+    const seenVideoIds = new Set<string>(seenVideoIdsByAccount.get(target.accountId) ?? []);
+    if (target.seenVideoIds) {
+      for (const id of target.seenVideoIds) seenVideoIds.add(String(id));
+    }
+    const since =
+      target.since ??
+      computeAccountSince({
+        newestPostAt: account?.newestPostAt,
+        lastScrapedAt: account?.lastScrapedAt,
+        hasPosts: seenVideoIds.size > 0,
+      });
     for (const entry of rss.entries) {
+      if (seenVideoIds.has(entry.videoId)) continue;
+      if (since) {
+        const published = new Date(entry.publishedAt);
+        if (!Number.isNaN(published.getTime()) && published.getTime() < since.getTime()) continue;
+      }
       const raw = youtubeRssEntryToRaw(entry, {
         handle: target.handle,
         name: target.name ?? target.handle,

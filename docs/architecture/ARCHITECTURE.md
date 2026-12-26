@@ -60,6 +60,9 @@ Patterns checked on comparable open-source products: Postiz (AGPL-3.0, one-comma
 
 Estimated monthly cost with 20 creators × 20 new posts/day on each platform (BRONZE): X ≈ $3.78, LinkedIn ≈ $24.00 (+ empties), Instagram ≈ $3.75, YouTube ≈ $12.00 at 12k videos (more realistically 600–1k videos → ≈ $1). Total ≈ $33–44/month billed to each user's own Apify key; light users on Apify's free credit may pay $0.
 
+
+**Multi-platform scraping notes (LUK-67):** per-account watermarks (`newest_post_at`, `newest_post_id`, plus 24h overlap; 48h `last_scraped_at` fallback only when posts exist) split backfill and incremental actor batches; posts dedupe on `(platform, platform_post_id)` with canonical URL fallback; unchanged posts older than 7 days skip content rewrites and duplicate metric snapshots (`skippedDuplicates` on `scrape_runs`). Selectable no-cookie value actors include `rowfinch/linkedin-posts-scraper`, `privatebyte/instagram-scraper` and `apidojo/instagram-scraper` (with `xquik/x-tweet-scraper` for X). Pricing and server-side pagination early-stop behavior for active actors (`altimis/scweet`, `xquik/x-tweet-scraper`, `harvestapi/linkedin-profile-posts`, `rowfinch/linkedin-posts-scraper`, `sones/instagram-posts-scraper-lowcost`, `privatebyte/instagram-scraper`, `apidojo/instagram-scraper`) are estimates to re-verify live once an Apify key is active; never spend credits in CI/tests. On-demand Instagram Reel transcripts reuse `post_transcripts` through the same `/api/posts/[id]/transcript` route (demo fixture offline; BYO Apify fallback budget-guarded and never run in batch scrapes).
+
 ## Decisions for Anmol
 
 1. **Approve the stack:** Next.js + Postgres 18 + pg-boss workers in Docker Compose (no Redis).

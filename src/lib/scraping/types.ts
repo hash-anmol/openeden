@@ -1,4 +1,4 @@
-import type { Platform } from "@/lib/adapters/registry";
+import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 export type RunTrigger = "scheduled" | "manual" | "onboarding";
@@ -32,6 +32,7 @@ export interface PublicRun {
   creators: number;
   postsScanned: number;
   postsNew: number;
+  skippedDuplicates: number;
   postsByPlatform: Record<string, number>;
   costUsd: number;
   reservedUsd: number;
@@ -68,6 +69,7 @@ export interface PlatformCard {
   actor: string;
   primaryActor: string;
   fallbackActor: string;
+  actorOptions: PlatformActorOption[];
   actorChoice: string;
   usingFallback: boolean;
   enabled: boolean;

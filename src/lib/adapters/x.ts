@@ -358,23 +358,36 @@ export const xAdapter: PlatformAdapter = {
       unit: metadata.unit,
     },
   },
-  buildInput(targets, maxItems, since, actor) {
+  buildInput(targets, maxItems, since, actor, options) {
+    const resolvedActor = typeof actor === "string" ? actor : undefined;
+    const resolvedOptions =
+      actor && typeof actor === "object"
+        ? (actor as unknown as { includeReposts?: boolean })
+        : typeof options === "boolean"
+          ? { includeReposts: options }
+          : options;
     const handles = Array.from(new Set(targets.map(handleTarget).filter(Boolean)));
     const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
-    if (actor === ACTOR_FALLBACK) {
+    const repostOption =
+      resolvedOptions && typeof resolvedOptions.includeReposts === "boolean"
+        ? { includeReposts: resolvedOptions.includeReposts }
+        : {};
+    if (resolvedActor === ACTOR_FALLBACK) {
       return {
         twitterHandles: handles,
         maxItems: perTarget * Math.max(1, handles.length),
         maxItemsPerTarget: perTarget,
+        ...repostOption,
         ...(since ? { since: since.toISOString() } : {}),
       };
     }
     return {
       scrape: "tweets",
       urls: handles.map((h) => profileUrlFor("x", h)),
-      max_items: Math.max(100, perTarget * Math.max(1, handles.length)),
+      max_items: perTarget * Math.max(1, handles.length),
       tweet_type: "all",
       search_sort: "Latest",
+      ...repostOption,
       ...(since ? { since: since.toISOString() } : {}),
     };
   },

@@ -254,6 +254,9 @@ export function extractTranscriptFromApifyItems(
       rec.subtitles_text,
       rec.transcript,
       rec.transcription,
+      rec.text,
+      rec.fullText,
+      rec.full_text,
       rec.captions,
       rec.captionTracks,
       rec.segments,
@@ -290,6 +293,33 @@ export function buildDemoTranscript(input: {
   }));
   return {
     source: "youtube_captions",
+    language: "en",
+    fullText: joinSegmentText(segments),
+    segments,
+  };
+}
+
+export function buildDemoInstagramTranscript(input: {
+  postId: string;
+  title?: string | null;
+  text?: string | null;
+}): ExtractedTranscript {
+  const topic = (input.title || input.text || "this Reel").trim().replace(/\s+/g, " ").slice(0, 90);
+  const lines = [
+    `Demo Instagram Reel transcript for ${topic}.`,
+    "Hook: the first three seconds promise one concrete outcome, then the Reel delivers the steps.",
+    "Step one: capture the post URL and persist the transcript once so repeat clicks never pay twice.",
+    "Step two: keep Reel transcription strictly on-demand, guarded by the workspace budget hold.",
+    "Step three: settle the observed actor cost after the run so transcripts stay reasonably priced.",
+    `That is the on-demand Reel transcript fixture for ${topic}.`,
+  ];
+  const segments: TranscriptSegment[] = lines.map((text, index) => ({
+    startMs: index * 4200,
+    durationMs: 3800,
+    text,
+  }));
+  return {
+    source: "apify",
     language: "en",
     fullText: joinSegmentText(segments),
     segments,

@@ -255,6 +255,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       actor,
       primaryActor: meta.actor,
       fallbackActor: meta.fallback,
+      actorOptions: meta.actorOptions,
       enabled: isPlatformOn(platform, overrides),
       price: meta.price,
       unit: meta.unit,
