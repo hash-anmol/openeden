@@ -164,7 +164,7 @@ describe.skipIf(!dbAvailable)("tags schema backfill migration", () => {
     const client = new Client({ connectionString: env.DATABASE_URL });
     await client.connect();
     const migrationSql = readFileSync(
-      join(process.cwd(), "drizzle", "0002_multi_tags.sql"),
+      join(process.cwd(), "drizzle", "0003_multi_tags.sql"),
       "utf8",
     );
     const start = migrationSql.indexOf("-- tag-backfill:start");

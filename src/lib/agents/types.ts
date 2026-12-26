@@ -5,6 +5,7 @@ export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 export const AGENT_CONTEXT_TYPES = [
   "short_post",
   "long_youtube",
+  "long_piece",
   "creator",
   "list",
   "general",

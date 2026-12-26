@@ -1,4 +1,4 @@
-CREATE TABLE "accounts" (
+CREATE TABLE IF NOT EXISTS "accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"account_id" text NOT NULL,
 	"provider_id" text NOT NULL,
@@ -14,7 +14,7 @@ CREATE TABLE "accounts" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "instance_settings" (
+CREATE TABLE IF NOT EXISTS "instance_settings" (
 	"id" text PRIMARY KEY DEFAULT 'singleton' NOT NULL,
 	"instance_id" text NOT NULL,
 	"setup_locked" boolean DEFAULT false NOT NULL,
@@ -25,7 +25,7 @@ CREATE TABLE "instance_settings" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "invitations" (
+CREATE TABLE IF NOT EXISTS "invitations" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"email" text NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE "invitations" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "sessions" (
+CREATE TABLE IF NOT EXISTS "sessions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
 	"token" text NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE "sessions" (
 	"user_id" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "users" (
+CREATE TABLE IF NOT EXISTS "users" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"email" text NOT NULL,
@@ -58,7 +58,7 @@ CREATE TABLE "users" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "verifications" (
+CREATE TABLE IF NOT EXISTS "verifications" (
 	"id" text PRIMARY KEY NOT NULL,
 	"identifier" text NOT NULL,
 	"value" text NOT NULL,
@@ -67,7 +67,7 @@ CREATE TABLE "verifications" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "workspace_members" (
+CREATE TABLE IF NOT EXISTS "workspace_members" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"user_id" text NOT NULL,
@@ -75,7 +75,7 @@ CREATE TABLE "workspace_members" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "workspace_settings" (
+CREATE TABLE IF NOT EXISTS "workspace_settings" (
 	"workspace_id" text PRIMARY KEY NOT NULL,
 	"timezone" text DEFAULT 'Asia/Kolkata' NOT NULL,
 	"daily_time" text DEFAULT '06:00' NOT NULL,
@@ -92,7 +92,7 @@ CREATE TABLE "workspace_settings" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "workspaces" (
+CREATE TABLE IF NOT EXISTS "workspaces" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"slug" text NOT NULL,
@@ -104,7 +104,7 @@ CREATE TABLE "workspaces" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "creator_platform_accounts" (
+CREATE TABLE IF NOT EXISTS "creator_platform_accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"creator_id" text NOT NULL,
 	"platform" text NOT NULL,
@@ -132,7 +132,7 @@ CREATE TABLE "creator_platform_accounts" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "creators" (
+CREATE TABLE IF NOT EXISTS "creators" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"handle" text NOT NULL,
@@ -148,21 +148,21 @@ CREATE TABLE "creators" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "list_creators" (
+CREATE TABLE IF NOT EXISTS "list_creators" (
 	"list_id" text NOT NULL,
 	"creator_id" text NOT NULL,
 	"added_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "list_creators_list_id_creator_id_pk" PRIMARY KEY("list_id","creator_id")
 );
 --> statement-breakpoint
-CREATE TABLE "list_posts" (
+CREATE TABLE IF NOT EXISTS "list_posts" (
 	"list_id" text NOT NULL,
 	"post_id" text NOT NULL,
 	"added_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "list_posts_list_id_post_id_pk" PRIMARY KEY("list_id","post_id")
 );
 --> statement-breakpoint
-CREATE TABLE "lists" (
+CREATE TABLE IF NOT EXISTS "lists" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"name" text NOT NULL,
@@ -173,21 +173,21 @@ CREATE TABLE "lists" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "post_topics" (
+CREATE TABLE IF NOT EXISTS "post_topics" (
 	"post_id" text NOT NULL,
 	"topic_id" text NOT NULL,
 	"confidence" integer,
 	CONSTRAINT "post_topics_post_id_topic_id_pk" PRIMARY KEY("post_id","topic_id")
 );
 --> statement-breakpoint
-CREATE TABLE "saved_posts" (
+CREATE TABLE IF NOT EXISTS "saved_posts" (
 	"workspace_id" text NOT NULL,
 	"post_id" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "saved_posts_workspace_id_post_id_pk" PRIMARY KEY("workspace_id","post_id")
 );
 --> statement-breakpoint
-CREATE TABLE "topics" (
+CREATE TABLE IF NOT EXISTS "topics" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"name" text NOT NULL,
@@ -195,7 +195,7 @@ CREATE TABLE "topics" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "creator_baselines" (
+CREATE TABLE IF NOT EXISTS "creator_baselines" (
 	"id" text PRIMARY KEY NOT NULL,
 	"account_id" text NOT NULL,
 	"kind" text DEFAULT 'post' NOT NULL,
@@ -211,7 +211,7 @@ CREATE TABLE "creator_baselines" (
 	"computed_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "post_metrics" (
+CREATE TABLE IF NOT EXISTS "post_metrics" (
 	"id" text PRIMARY KEY NOT NULL,
 	"post_id" text NOT NULL,
 	"captured_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -227,7 +227,7 @@ CREATE TABLE "post_metrics" (
 	"scrape_run_id" text
 );
 --> statement-breakpoint
-CREATE TABLE "post_scores" (
+CREATE TABLE IF NOT EXISTS "post_scores" (
 	"id" text PRIMARY KEY NOT NULL,
 	"post_id" text NOT NULL,
 	"metric" text NOT NULL,
@@ -238,7 +238,7 @@ CREATE TABLE "post_scores" (
 	"computed_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "posts" (
+CREATE TABLE IF NOT EXISTS "posts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"creator_id" text,
 	"account_id" text,
@@ -268,7 +268,7 @@ CREATE TABLE "posts" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "provider_connections" (
+CREATE TABLE IF NOT EXISTS "provider_connections" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"provider" text DEFAULT 'apify' NOT NULL,
@@ -284,7 +284,7 @@ CREATE TABLE "provider_connections" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "scrape_jobs" (
+CREATE TABLE IF NOT EXISTS "scrape_jobs" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"connection_id" text,
@@ -297,7 +297,7 @@ CREATE TABLE "scrape_jobs" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "scrape_runs" (
+CREATE TABLE IF NOT EXISTS "scrape_runs" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"provider" text DEFAULT 'apify' NOT NULL,
@@ -325,7 +325,7 @@ CREATE TABLE "scrape_runs" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "tracking_configs" (
+CREATE TABLE IF NOT EXISTS "tracking_configs" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"account_id" text,
@@ -344,7 +344,7 @@ CREATE TABLE "tracking_configs" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "usage_events" (
+CREATE TABLE IF NOT EXISTS "usage_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"workspace_id" text NOT NULL,
 	"run_id" text,
@@ -354,7 +354,7 @@ CREATE TABLE "usage_events" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "change_log" (
+CREATE TABLE IF NOT EXISTS "change_log" (
 	"seq" bigserial PRIMARY KEY NOT NULL,
 	"entity" text NOT NULL,
 	"entity_id" text NOT NULL,
@@ -363,7 +363,7 @@ CREATE TABLE "change_log" (
 	"changed_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "ingest_instances" (
+CREATE TABLE IF NOT EXISTS "ingest_instances" (
 	"instance_id" text PRIMARY KEY NOT NULL,
 	"token_hash" text NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
@@ -371,7 +371,7 @@ CREATE TABLE "ingest_instances" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "library_contributions" (
+CREATE TABLE IF NOT EXISTS "library_contributions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"workspace_id" text NOT NULL,
 	"platform" text NOT NULL,
@@ -385,7 +385,7 @@ CREATE TABLE "library_contributions" (
 	"sent_at" timestamp with time zone
 );
 --> statement-breakpoint
-CREATE TABLE "library_creators" (
+CREATE TABLE IF NOT EXISTS "library_creators" (
 	"id" text PRIMARY KEY NOT NULL,
 	"platform" text NOT NULL,
 	"handle" text NOT NULL,
@@ -399,77 +399,77 @@ CREATE TABLE "library_creators" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "library_sync_state" (
+CREATE TABLE IF NOT EXISTS "library_sync_state" (
 	"workspace_id" text PRIMARY KEY NOT NULL,
 	"cursor" bigint DEFAULT 0 NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "accounts" ADD CONSTRAINT "accounts_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "invitations" ADD CONSTRAINT "invitations_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "workspace_settings" ADD CONSTRAINT "workspace_settings_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "workspaces" ADD CONSTRAINT "workspaces_owner_id_users_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "creator_platform_accounts" ADD CONSTRAINT "creator_platform_accounts_creator_id_creators_id_fk" FOREIGN KEY ("creator_id") REFERENCES "public"."creators"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "list_creators" ADD CONSTRAINT "list_creators_list_id_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."lists"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "list_posts" ADD CONSTRAINT "list_posts_list_id_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."lists"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "list_posts" ADD CONSTRAINT "list_posts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "post_topics" ADD CONSTRAINT "post_topics_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "post_topics" ADD CONSTRAINT "post_topics_topic_id_topics_id_fk" FOREIGN KEY ("topic_id") REFERENCES "public"."topics"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "saved_posts" ADD CONSTRAINT "saved_posts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "creator_baselines" ADD CONSTRAINT "creator_baselines_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "post_metrics" ADD CONSTRAINT "post_metrics_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "post_scores" ADD CONSTRAINT "post_scores_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "post_scores" ADD CONSTRAINT "post_scores_baseline_id_creator_baselines_id_fk" FOREIGN KEY ("baseline_id") REFERENCES "public"."creator_baselines"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "posts" ADD CONSTRAINT "posts_creator_id_creators_id_fk" FOREIGN KEY ("creator_id") REFERENCES "public"."creators"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "posts" ADD CONSTRAINT "posts_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "scrape_jobs" ADD CONSTRAINT "scrape_jobs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "scrape_runs" ADD CONSTRAINT "scrape_runs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "scrape_runs" ADD CONSTRAINT "scrape_runs_job_id_scrape_jobs_id_fk" FOREIGN KEY ("job_id") REFERENCES "public"."scrape_jobs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "tracking_configs" ADD CONSTRAINT "tracking_configs_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "tracking_configs" ADD CONSTRAINT "tracking_configs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "usage_events" ADD CONSTRAINT "usage_events_run_id_scrape_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."scrape_runs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "accounts_user_idx" ON "accounts" USING btree ("user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "invitations_token_unique" ON "invitations" USING btree ("token");--> statement-breakpoint
-CREATE UNIQUE INDEX "sessions_token_unique" ON "sessions" USING btree ("token");--> statement-breakpoint
-CREATE INDEX "sessions_user_idx" ON "sessions" USING btree ("user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "users_email_unique" ON "users" USING btree ("email");--> statement-breakpoint
-CREATE INDEX "verifications_identifier_idx" ON "verifications" USING btree ("identifier");--> statement-breakpoint
-CREATE UNIQUE INDEX "workspace_members_unique" ON "workspace_members" USING btree ("workspace_id","user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "workspaces_slug_unique" ON "workspaces" USING btree ("slug");--> statement-breakpoint
-CREATE UNIQUE INDEX "creator_accounts_platform_handle_unique" ON "creator_platform_accounts" USING btree ("platform","handle");--> statement-breakpoint
-CREATE INDEX "creator_accounts_creator_idx" ON "creator_platform_accounts" USING btree ("creator_id");--> statement-breakpoint
-CREATE INDEX "creator_accounts_enabled_idx" ON "creator_platform_accounts" USING btree ("enabled");--> statement-breakpoint
-CREATE UNIQUE INDEX "creators_handle_unique" ON "creators" USING btree ("handle");--> statement-breakpoint
-CREATE INDEX "creators_origin_idx" ON "creators" USING btree ("origin");--> statement-breakpoint
-CREATE INDEX "creators_type_idx" ON "creators" USING btree ("type");--> statement-breakpoint
-CREATE UNIQUE INDEX "lists_workspace_id_unique" ON "lists" USING btree ("workspace_id","id");--> statement-breakpoint
-CREATE UNIQUE INDEX "creator_baselines_unique" ON "creator_baselines" USING btree ("account_id","kind","metric");--> statement-breakpoint
-CREATE INDEX "post_metrics_post_idx" ON "post_metrics" USING btree ("post_id","captured_at");--> statement-breakpoint
-CREATE INDEX "post_metrics_run_idx" ON "post_metrics" USING btree ("scrape_run_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "post_scores_unique" ON "post_scores" USING btree ("post_id","metric");--> statement-breakpoint
-CREATE INDEX "post_scores_multiple_idx" ON "post_scores" USING btree ("multiple");--> statement-breakpoint
-CREATE INDEX "post_scores_percentile_idx" ON "post_scores" USING btree ("percentile");--> statement-breakpoint
-CREATE UNIQUE INDEX "posts_platform_post_unique" ON "posts" USING btree ("platform","platform_post_id");--> statement-breakpoint
-CREATE INDEX "posts_posted_at_idx" ON "posts" USING btree ("posted_at");--> statement-breakpoint
-CREATE INDEX "posts_account_posted_idx" ON "posts" USING btree ("account_id","posted_at");--> statement-breakpoint
-CREATE INDEX "posts_platform_kind_idx" ON "posts" USING btree ("platform","kind");--> statement-breakpoint
-CREATE INDEX "posts_origin_idx" ON "posts" USING btree ("origin");--> statement-breakpoint
-CREATE INDEX "posts_views_idx" ON "posts" USING btree ("views");--> statement-breakpoint
-CREATE INDEX "posts_search_gin_idx" ON "posts" USING gin ("search");--> statement-breakpoint
-CREATE UNIQUE INDEX "provider_connections_workspace_provider_unique" ON "provider_connections" USING btree ("workspace_id","provider");--> statement-breakpoint
-CREATE UNIQUE INDEX "scrape_jobs_idempotency_unique" ON "scrape_jobs" USING btree ("idempotency_key");--> statement-breakpoint
-CREATE INDEX "scrape_jobs_workspace_idx" ON "scrape_jobs" USING btree ("workspace_id","created_at");--> statement-breakpoint
-CREATE INDEX "scrape_runs_workspace_started_idx" ON "scrape_runs" USING btree ("workspace_id","started_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "tracking_configs_workspace_account_unique" ON "tracking_configs" USING btree ("workspace_id","account_id");--> statement-breakpoint
-CREATE INDEX "tracking_configs_due_idx" ON "tracking_configs" USING btree ("enabled","next_run_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "usage_events_idempotency_unique" ON "usage_events" USING btree ("idempotency_key");--> statement-breakpoint
-CREATE INDEX "usage_events_workspace_idx" ON "usage_events" USING btree ("workspace_id");--> statement-breakpoint
-CREATE INDEX "change_log_seq_idx" ON "change_log" USING btree ("seq");--> statement-breakpoint
-CREATE UNIQUE INDEX "ingest_instances_token_hash_unique" ON "ingest_instances" USING btree ("token_hash");--> statement-breakpoint
-CREATE INDEX "library_contributions_status_idx" ON "library_contributions" USING btree ("status","created_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "library_contributions_dedupe_idx" ON "library_contributions" USING btree ("platform","platform_post_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "library_creators_platform_handle_unique" ON "library_creators" USING btree ("platform","handle");--> statement-breakpoint
-CREATE INDEX "library_creators_platform_idx" ON "library_creators" USING btree ("platform");
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'accounts_user_id_users_id_fk') THEN ALTER TABLE "accounts" ADD CONSTRAINT "accounts_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invitations_workspace_id_workspaces_id_fk') THEN ALTER TABLE "invitations" ADD CONSTRAINT "invitations_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sessions_user_id_users_id_fk') THEN ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workspace_members_workspace_id_workspaces_id_fk') THEN ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workspace_members_user_id_users_id_fk') THEN ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workspace_settings_workspace_id_workspaces_id_fk') THEN ALTER TABLE "workspace_settings" ADD CONSTRAINT "workspace_settings_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'workspaces_owner_id_users_id_fk') THEN ALTER TABLE "workspaces" ADD CONSTRAINT "workspaces_owner_id_users_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'creator_platform_accounts_creator_id_creators_id_fk') THEN ALTER TABLE "creator_platform_accounts" ADD CONSTRAINT "creator_platform_accounts_creator_id_creators_id_fk" FOREIGN KEY ("creator_id") REFERENCES "public"."creators"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'list_creators_list_id_lists_id_fk') THEN ALTER TABLE "list_creators" ADD CONSTRAINT "list_creators_list_id_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."lists"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'list_posts_list_id_lists_id_fk') THEN ALTER TABLE "list_posts" ADD CONSTRAINT "list_posts_list_id_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."lists"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'list_posts_post_id_posts_id_fk') THEN ALTER TABLE "list_posts" ADD CONSTRAINT "list_posts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_topics_post_id_posts_id_fk') THEN ALTER TABLE "post_topics" ADD CONSTRAINT "post_topics_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_topics_topic_id_topics_id_fk') THEN ALTER TABLE "post_topics" ADD CONSTRAINT "post_topics_topic_id_topics_id_fk" FOREIGN KEY ("topic_id") REFERENCES "public"."topics"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'saved_posts_post_id_posts_id_fk') THEN ALTER TABLE "saved_posts" ADD CONSTRAINT "saved_posts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'creator_baselines_account_id_creator_platform_accounts_id_fk') THEN ALTER TABLE "creator_baselines" ADD CONSTRAINT "creator_baselines_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_metrics_post_id_posts_id_fk') THEN ALTER TABLE "post_metrics" ADD CONSTRAINT "post_metrics_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_scores_post_id_posts_id_fk') THEN ALTER TABLE "post_scores" ADD CONSTRAINT "post_scores_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_scores_baseline_id_creator_baselines_id_fk') THEN ALTER TABLE "post_scores" ADD CONSTRAINT "post_scores_baseline_id_creator_baselines_id_fk" FOREIGN KEY ("baseline_id") REFERENCES "public"."creator_baselines"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_creator_id_creators_id_fk') THEN ALTER TABLE "posts" ADD CONSTRAINT "posts_creator_id_creators_id_fk" FOREIGN KEY ("creator_id") REFERENCES "public"."creators"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_account_id_creator_platform_accounts_id_fk') THEN ALTER TABLE "posts" ADD CONSTRAINT "posts_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'scrape_jobs_connection_id_provider_connections_id_fk') THEN ALTER TABLE "scrape_jobs" ADD CONSTRAINT "scrape_jobs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'scrape_runs_connection_id_provider_connections_id_fk') THEN ALTER TABLE "scrape_runs" ADD CONSTRAINT "scrape_runs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'scrape_runs_job_id_scrape_jobs_id_fk') THEN ALTER TABLE "scrape_runs" ADD CONSTRAINT "scrape_runs_job_id_scrape_jobs_id_fk" FOREIGN KEY ("job_id") REFERENCES "public"."scrape_jobs"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tracking_configs_account_id_creator_platform_accounts_id_fk') THEN ALTER TABLE "tracking_configs" ADD CONSTRAINT "tracking_configs_account_id_creator_platform_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."creator_platform_accounts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tracking_configs_connection_id_provider_connections_id_fk') THEN ALTER TABLE "tracking_configs" ADD CONSTRAINT "tracking_configs_connection_id_provider_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."provider_connections"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'usage_events_run_id_scrape_runs_id_fk') THEN ALTER TABLE "usage_events" ADD CONSTRAINT "usage_events_run_id_scrape_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."scrape_runs"("id") ON DELETE set null ON UPDATE no action; END IF; END $$;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "accounts_user_idx" ON "accounts" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "invitations_token_unique" ON "invitations" USING btree ("token");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "sessions_token_unique" ON "sessions" USING btree ("token");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "sessions_user_idx" ON "sessions" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "users_email_unique" ON "users" USING btree ("email");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "verifications_identifier_idx" ON "verifications" USING btree ("identifier");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_members_unique" ON "workspace_members" USING btree ("workspace_id","user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "workspaces_slug_unique" ON "workspaces" USING btree ("slug");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "creator_accounts_platform_handle_unique" ON "creator_platform_accounts" USING btree ("platform","handle");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "creator_accounts_creator_idx" ON "creator_platform_accounts" USING btree ("creator_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "creator_accounts_enabled_idx" ON "creator_platform_accounts" USING btree ("enabled");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "creators_handle_unique" ON "creators" USING btree ("handle");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "creators_origin_idx" ON "creators" USING btree ("origin");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "creators_type_idx" ON "creators" USING btree ("type");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "lists_workspace_id_unique" ON "lists" USING btree ("workspace_id","id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "creator_baselines_unique" ON "creator_baselines" USING btree ("account_id","kind","metric");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "post_metrics_post_idx" ON "post_metrics" USING btree ("post_id","captured_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "post_metrics_run_idx" ON "post_metrics" USING btree ("scrape_run_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "post_scores_unique" ON "post_scores" USING btree ("post_id","metric");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "post_scores_multiple_idx" ON "post_scores" USING btree ("multiple");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "post_scores_percentile_idx" ON "post_scores" USING btree ("percentile");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "posts_platform_post_unique" ON "posts" USING btree ("platform","platform_post_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_posted_at_idx" ON "posts" USING btree ("posted_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_account_posted_idx" ON "posts" USING btree ("account_id","posted_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_platform_kind_idx" ON "posts" USING btree ("platform","kind");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_origin_idx" ON "posts" USING btree ("origin");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_views_idx" ON "posts" USING btree ("views");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "posts_search_gin_idx" ON "posts" USING gin ("search");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "provider_connections_workspace_provider_unique" ON "provider_connections" USING btree ("workspace_id","provider");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "scrape_jobs_idempotency_unique" ON "scrape_jobs" USING btree ("idempotency_key");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "scrape_jobs_workspace_idx" ON "scrape_jobs" USING btree ("workspace_id","created_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "scrape_runs_workspace_started_idx" ON "scrape_runs" USING btree ("workspace_id","started_at");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "tracking_configs_workspace_account_unique" ON "tracking_configs" USING btree ("workspace_id","account_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tracking_configs_due_idx" ON "tracking_configs" USING btree ("enabled","next_run_at");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "usage_events_idempotency_unique" ON "usage_events" USING btree ("idempotency_key");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "usage_events_workspace_idx" ON "usage_events" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "change_log_seq_idx" ON "change_log" USING btree ("seq");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "ingest_instances_token_hash_unique" ON "ingest_instances" USING btree ("token_hash");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "library_contributions_status_idx" ON "library_contributions" USING btree ("status","created_at");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "library_contributions_dedupe_idx" ON "library_contributions" USING btree ("platform","platform_post_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "library_creators_platform_handle_unique" ON "library_creators" USING btree ("platform","handle");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "library_creators_platform_idx" ON "library_creators" USING btree ("platform");

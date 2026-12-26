@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { SettingsSnapshot } from "@/server/settings/types";
 import { CardHead } from "./CardHead";
+import { PasskeyManager } from "./PasskeyManager";
 import { SettingsIcon } from "./icons";
 
 export function AccountCard({
@@ -181,6 +182,19 @@ export function AccountCard({
         <div className="form-control settings-admin">
           <div className="settings-admin-name">{snapshot.user.name}</div>
           <div className="settings-admin-email">{snapshot.user.email}</div>
+        </div>
+      </div>
+
+      <div className="form-row settings-passkey-row">
+        <div>
+          <div className="form-label">Passkeys</div>
+          <div className="form-help">
+            Sign in with Touch ID, Face ID, Windows Hello or 1Password. Add or manage passkeys for
+            this account.
+          </div>
+        </div>
+        <div className="form-control settings-passkey-control">
+          <PasskeyManager notify={notify} />
         </div>
       </div>
 

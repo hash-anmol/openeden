@@ -2906,3 +2906,87 @@ table.tbl td { border-bottom-color: var(--explore-hairline); }
 @media (max-width: 767px) {
   .creator-grid, .list-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- LUK-61 passwordless auth & passkeys (append-only) ---------- */
+.auth-form-wrap { display: flex; flex-direction: column; gap: 14px; }
+.auth-step-title { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.015em; color: var(--text); }
+.auth-notice {
+  border-radius: 9px; padding: 9px 11px; font-size: 12.5px; line-height: 1.5;
+  border: 1px solid var(--line-2); background: var(--bg-elev); color: var(--text-2);
+}
+.auth-notice code, .auth-demo-hint code {
+  background: rgba(255, 255, 255, .07); padding: 1px 5px; border-radius: 4px; font-size: 11.5px;
+}
+.auth-notice.info { border-color: rgba(139, 182, 238, .28); background: rgba(139, 182, 238, .1); color: #cfe1fa; }
+.auth-notice.warn { border-color: rgba(232, 194, 109, .3); background: rgba(232, 194, 109, .1); color: #f1ddaf; }
+.auth-or { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-divider { height: 1px; background: var(--line); margin: 2px 0; }
+.auth-wide-btn { width: 100%; }
+.auth-toggle {
+  display: inline-flex; align-items: center; gap: 6px; background: none; border: none;
+  color: var(--muted); font-size: 12.5px; padding: 2px 0; cursor: pointer; align-self: flex-start;
+}
+.auth-toggle:hover { color: var(--text); }
+.auth-toggle svg { transition: transform .15s; }
+.auth-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.auth-password-form { margin-top: 2px; }
+.auth-links { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.auth-link-btn {
+  background: none; border: none; padding: 0; color: #9fc6f7; font: inherit; font-size: 12.5px;
+  cursor: pointer; text-decoration: none;
+}
+.auth-link-btn:hover { text-decoration: underline; }
+.auth-link-btn:disabled { opacity: .5; cursor: default; }
+.auth-demo-hint {
+  margin-top: 4px; border: 1px dashed var(--line-2); border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+  font-size: 12px; color: var(--muted); line-height: 1.5;
+}
+.auth-demo-hint b { color: var(--text); font-weight: 600; }
+.passkey-banner {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 18px; border-radius: 12px;
+  border: 1px solid rgba(103, 217, 157, .25); background: rgba(103, 217, 157, .08);
+}
+.passkey-banner-icon {
+  width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center;
+  justify-content: center; flex-shrink: 0; color: #9be9c1; background: rgba(103, 217, 157, .14);
+  border: 1px solid rgba(103, 217, 157, .25);
+}
+.passkey-banner-copy { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 2px; }
+.passkey-banner-copy b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.passkey-banner-copy span { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.passkey-banner-error { color: #f3b3ac !important; }
+.passkey-banner-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.passkey-banner-dismiss {
+  width: 28px; height: 28px; border-radius: 8px; border: 1px solid transparent; background: transparent;
+  color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.passkey-banner-dismiss:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.settings-passkey-row { align-items: flex-start; }
+.settings-passkey-control {
+  flex-direction: column; align-items: stretch; width: min(440px, 100%); flex-shrink: 1;
+}
+.passkey-manager { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.passkey-add-row { display: flex; align-items: center; gap: 8px; }
+.passkey-add-row .input { flex: 1; min-width: 0; height: 30px; font-size: 12.5px; }
+.passkey-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.passkey-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .02);
+}
+.passkey-row-icon { color: var(--muted); display: inline-flex; flex-shrink: 0; }
+.passkey-row-info { flex: 1; min-width: 0; }
+.passkey-row-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.passkey-row-meta { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.passkey-row-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.passkey-row-actions .icon-btn:disabled { opacity: .4; cursor: default; }
+.passkey-rename-row { display: flex; align-items: center; gap: 6px; }
+.passkey-rename-row .input { height: 30px; font-size: 12px; min-width: 0; flex: 1; }
+.passkey-empty { font-size: 12px; color: var(--dim); }
+.passkey-error { font-size: 12px; color: #f3b3ac; }
+@media (max-width: 900px) {
+  .settings-passkey-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .settings-passkey-control { width: 100%; align-items: stretch; }
+}

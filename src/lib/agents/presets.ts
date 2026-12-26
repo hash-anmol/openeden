@@ -70,6 +70,38 @@ export const AGENT_QUICK_ACTIONS: Record<AgentContextType, AgentQuickAction[]> =
         "Just save this video to my workspace for later and give me a two-sentence note on why it is worth keeping.",
     },
   ],
+  long_piece: [
+    {
+      key: "write_my_version",
+      label: "Write my version",
+      prompt:
+        "Write my own version of this long-form piece in my voice. Keep the core argument, structure and pacing that made it work, but use fresh framing and original examples without copying it verbatim.",
+    },
+    {
+      key: "reverse_engineer",
+      label: "Reverse engineer it",
+      prompt:
+        "Reverse engineer this long-form piece: break down its hook, promise, section structure, argument flow, examples and takeaway.",
+    },
+    {
+      key: "headline_ideas",
+      label: "Give me headline ideas",
+      prompt:
+        "Give me 10 headline and subtitle ideas for a similar long-form piece, without copying the source title or unverified claims.",
+    },
+    {
+      key: "break_into_posts",
+      label: "Break it into posts",
+      prompt:
+        "Break this long-form piece into a week of short social posts. For each post give the hook, main point and call to action.",
+    },
+    {
+      key: "just_save",
+      label: "Just save it",
+      prompt:
+        "Just save this piece to my workspace for later and give me a two-sentence note on why it is worth keeping.",
+    },
+  ],
   creator: [
     {
       key: "analyze_voice_hooks",
@@ -138,6 +170,7 @@ export function isAgentContextType(value: unknown): value is AgentContextType {
   return (
     value === "short_post" ||
     value === "long_youtube" ||
+    value === "long_piece" ||
     value === "creator" ||
     value === "list" ||
     value === "general"
@@ -157,6 +190,7 @@ export function resolveAgentContextType(input: {
     explicit === "list" ||
     explicit === "short_post" ||
     explicit === "long_youtube" ||
+    explicit === "long_piece" ||
     explicit === "general"
   ) {
     return explicit;
@@ -165,6 +199,9 @@ export function resolveAgentContextType(input: {
   const kind = input.kind?.trim().toLowerCase() ?? "";
   const url = input.url ?? "";
   const mediaKind = input.mediaKind?.trim().toLowerCase() ?? "";
+  if (platform === "substack" || /substack\.com/i.test(url)) {
+    return "long_piece";
+  }
   if (platform === "youtube" || /youtube\.com|youtu\.be/i.test(url)) {
     if (
       kind === "short" ||

@@ -5,6 +5,7 @@ import { creatorPlatformAccounts, lists, posts } from "@/db/schema";
 import { requireActiveContext } from "@/server/auth/helpers";
 import { AppShell } from "@/components/AppShell";
 import { isDemoMode } from "@/lib/env";
+import { PasskeyPromptBanner } from "@/components/PasskeyPromptBanner";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export default async function AppGroupLayout({ children }: { children: React.Rea
         lists: listCount?.n ?? 0,
       }}
     >
+      <PasskeyPromptBanner userEmail={ctx.user.email} />
       {children}
     </AppShell>
   );

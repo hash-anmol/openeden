@@ -1,4 +1,4 @@
-CREATE TABLE "post_transcripts" (
+CREATE TABLE IF NOT EXISTS "post_transcripts" (
 	"post_id" text PRIMARY KEY NOT NULL,
 	"source" text NOT NULL,
 	"language" text DEFAULT 'en' NOT NULL,
@@ -9,14 +9,14 @@ CREATE TABLE "post_transcripts" (
 	"error" text
 );
 --> statement-breakpoint
-ALTER TABLE "workspace_settings" ADD COLUMN "youtube_strategy" text DEFAULT 'auto' NOT NULL;--> statement-breakpoint
-ALTER TABLE "workspace_settings" ADD COLUMN "youtube_transcript_actor" text DEFAULT 'streamers/youtube-scraper' NOT NULL;--> statement-breakpoint
-ALTER TABLE "workspace_settings" ADD COLUMN "youtube_transcript_cost_cap_usd" numeric(10, 4) DEFAULT '0.05' NOT NULL;--> statement-breakpoint
-ALTER TABLE "posts" ADD COLUMN "title" text;--> statement-breakpoint
-ALTER TABLE "posts" ADD COLUMN "thumbnail_url" text;--> statement-breakpoint
-ALTER TABLE "posts" ADD COLUMN "duration_seconds" integer;--> statement-breakpoint
-ALTER TABLE "posts" ADD COLUMN "media_kind" text;--> statement-breakpoint
-ALTER TABLE "post_transcripts" ADD CONSTRAINT "post_transcripts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workspace_settings" ADD COLUMN IF NOT EXISTS "youtube_strategy" text DEFAULT 'auto' NOT NULL;--> statement-breakpoint
+ALTER TABLE "workspace_settings" ADD COLUMN IF NOT EXISTS "youtube_transcript_actor" text DEFAULT 'streamers/youtube-scraper' NOT NULL;--> statement-breakpoint
+ALTER TABLE "workspace_settings" ADD COLUMN IF NOT EXISTS "youtube_transcript_cost_cap_usd" numeric(10, 4) DEFAULT '0.05' NOT NULL;--> statement-breakpoint
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "title" text;--> statement-breakpoint
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "thumbnail_url" text;--> statement-breakpoint
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "duration_seconds" integer;--> statement-breakpoint
+ALTER TABLE "posts" ADD COLUMN IF NOT EXISTS "media_kind" text;--> statement-breakpoint
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'post_transcripts_post_id_posts_id_fk') THEN ALTER TABLE "post_transcripts" ADD CONSTRAINT "post_transcripts_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE cascade ON UPDATE no action; END IF; END $$;--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "posts_search_vector_update"() RETURNS trigger AS $$
 BEGIN
   NEW."search" := to_tsvector('english', coalesce(NEW."title", '') || ' ' || coalesce(NEW."text", '') || ' ' || coalesce(NEW."creator_name", ''));

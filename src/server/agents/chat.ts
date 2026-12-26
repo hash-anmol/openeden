@@ -70,7 +70,8 @@ function normalizeThreadContextType(raw: unknown): string {
     value === "list" ||
     value === "general" ||
     value === "short_post" ||
-    value === "long_youtube"
+    value === "long_youtube" ||
+    value === "long_piece"
   ) {
     return value;
   }

@@ -31,6 +31,12 @@ Copy `.env.example` to `.env` and fill the values. `./install.sh` and `scripts/s
 | `LIBRARY_REGISTER_TOKEN` | no | Bearer token for `POST /api/v1/instances` when registering a contributing instance. |
 | `LIBRARY_OPEN_REGISTRATION` | no | `true` = allow unauthenticated `POST /api/v1/instances` (local dev/demo only; default closed). |
 | `ALLOW_OPEN_SIGNUP` | no | `true` = allow public email signup (default closed; first-run uses `/setup` and invite tokens also work). |
+| `AUTH_EMAIL_FROM` | email auth | From address used for magic links, email OTP codes and password resets (required for Resend or SMTP). |
+| `RESEND_API_KEY` | no | Resend API key. When set together with `AUTH_EMAIL_FROM`, Resend is used before SMTP. |
+| `SMTP_HOST` / `SMTP_PORT` | no | Generic SMTP fallback (`SMTP_PORT` defaults to `587`; port `465` uses implicit TLS, or set `SMTP_SECURE=true`). |
+| `SMTP_USER` / `SMTP_PASS` | no | Optional SMTP credentials (used when both are set; leave blank for open local relays). |
+| `OPENEDEN_DEV_MAIL_LOG` | no | `1` prints one-time sign-in links/codes and reset links to server logs. Localhost non-production instances do this automatically when no provider is configured; never enable on a shared/public server. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | no | Optional Google OAuth. Enabled only when both are set; restricted to existing/invited accounts under the signup lock. |
 | `OPENEDEN_DEMO_MODE` | no | `1` = mocked Apify client and fixture runs (no network/spend); `0` = real Apify API calls with the workspace's encrypted token. |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | demo only | Credentials created by `pnpm db:seed` / `pnpm setup:local`. Change them for anything reachable by others; never use demo credentials in production. |
 | `SEED_DEMO` | demo only | Set to `1` when running seed scripts for the demo snapshot. |
@@ -84,6 +90,60 @@ docker compose --profile caddy up -d
 ```
 
 Caddy stores certificates in `caddy-data`/`caddy-config` volumes and reverse proxies to `web:3000`. If you use nginx, Traefik or a cloud load balancer instead, terminate TLS there, forward to `http://localhost:${WEB_PORT}`, and set `APP_URL` to the public HTTPS URL (plus `AUTH_TRUSTED_ORIGINS` if you also use another origin).
+
+## Passwordless sign-in, passkeys and auth email
+
+OpenEden keeps self-hosted Better Auth and supports email magic links, 6-digit email codes, passkeys (WebAuthn), optional Google OAuth and password reset. No external auth SaaS is required.
+
+### Email delivery (magic link + 6-digit code + reset)
+
+The mail adapter (`src/server/auth/email.ts`) picks the first configured option in this order:
+
+1. **Resend** — set both `RESEND_API_KEY` and `AUTH_EMAIL_FROM`.
+2. **Generic SMTP** — set `SMTP_HOST` and `AUTH_EMAIL_FROM` (plus `SMTP_USER`/`SMTP_PASS` when your server needs auth; `SMTP_PORT` defaults to `587`, port `465` uses TLS).
+3. **Local console fallback** — prints one-time links/codes in the web server logs only when `OPENEDEN_DEV_MAIL_LOG=1`, or automatically on a localhost non-production instance when no provider is configured. A production server with no provider refuses to send and shows a clear configuration message in the UI; codes are never returned in API responses.
+
+```dotenv
+# Resend example
+RESEND_API_KEY=re_xxxxxxxxx
+AUTH_EMAIL_FROM=OpenEden <login@yourdomain.com>
+
+# SMTP example (instead of Resend)
+SMTP_HOST=smtp.your-provider.com
+SMTP_PORT=587
+SMTP_USER=login@yourdomain.com
+SMTP_PASS=your-app-password
+AUTH_EMAIL_FROM=OpenEden <login@yourdomain.com>
+```
+
+`/login` sends one email containing both a single-use magic link and a 6-digit code. Existing users and valid invitations can sign in; unknown emails are rejected without creating accounts or joining any workspace (the `LUK-64` signup lock still applies). `/forgot-password` sends a 1-hour reset link via the same adapter; `/reset-password` reports expired, invalid and updated states.
+
+### Passkeys (Touch ID, Face ID, Windows Hello, 1Password)
+
+Passkeys are enabled by default via the `@better-auth/passkey` plugin and the `passkeys` Drizzle table (migration `drizzle/0002_*.sql`). Users can click **Sign in with Passkey** on `/login`; after signing in, a dismissible prompt offers to add a passkey, and **Settings → Account** lists passkeys with add, rename and delete controls.
+
+Passkeys require a secure context (HTTPS or localhost), and the WebAuthn RP ID is derived from the `APP_URL` hostname. If you change domains, users must register passkeys again for the new hostname.
+
+### Optional Google OAuth
+
+Set both vars to show **Continue with Google** on `/login`; leave either unset and the button stays hidden:
+
+```dotenv
+GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-client-secret
+```
+
+In Google Cloud Console, add `${APP_URL}/api/auth/callback/google` as an authorized redirect URI. Google sign-in only admits existing/invited emails when signup is locked and never silently joins the admin's default workspace.
+
+### Sessions, trusted origins and Tailscale HTTPS
+
+Sessions are 30-day rolling sessions stored in the Postgres `sessions` table (refreshed daily, `cookieCache` disabled), so they survive web/worker restarts. Session cookies are `HttpOnly`, `SameSite=Lax`, and automatically `Secure` when `APP_URL` starts with `https://`.
+
+For Tailscale or a custom domain:
+
+- Set `APP_URL` to the canonical browser URL, e.g. `https://homeserver.tail07d4a6.ts.net` or `https://openeden.example.com`, and ensure TLS terminates at Caddy, Tailscale Serve, or your reverse proxy with forwarding to the web container.
+- Add any additional origins to `AUTH_TRUSTED_ORIGINS` as a comma-separated list (for example `https://homeserver.tail07d4a6.ts.net,https://openeden.example.com`). Trailing slashes are normalized; for Tailscale test URLs that also come from a sibling domain, keep the exact `https://…ts.net` origin listed. Passkeys work on any origin listed here.
+- `AUTH_TRUSTED_ORIGINS` also controls passkey verification origins and OAuth/magic-link redirects. Never add untrusted domains.
 
 ## Local development with seeded demo data
 
@@ -171,6 +231,8 @@ curl -fsS http://localhost:3000/api/health
 - **Port 5432 already in use:** set `POSTGRES_PORT=5433` in `.env`; `install.sh`/`setup-local.sh` keep `DATABASE_URL` in sync. Or stop the other Postgres.
 - **`/api/health` never becomes healthy:** check `docker compose ps` and `docker compose logs migrate web`. A migration failure or missing required env (`POSTGRES_PASSWORD`, `OPENEDEN_MASTER_KEY`, `BETTER_AUTH_SECRET`, `SETUP_TOKEN`) prevents startup.
 - **Database password mismatch after editing `.env`:** the password inside an existing Postgres volume is only set on first initialization. Restore the previous value or `ALTER USER` inside Postgres, then update `.env`/`DATABASE_URL`.
-- **Can't sign in / cookies rejected behind a proxy:** ensure `APP_URL` matches the browser URL exactly (including `https://`), and add any extra origins to `AUTH_TRUSTED_ORIGINS`.
+- **Can't sign in / cookies rejected behind a proxy:** ensure `APP_URL` matches the browser URL exactly (including `https://`), and add any extra origins (Tailscale `https://…ts.net`, custom domains) to `AUTH_TRUSTED_ORIGINS`. Passkeys also require HTTPS (or `localhost`) and will not match a different hostname than the one they were registered on.
+- **Sign-in links or codes are not arriving:** check `docker compose logs web` if `OPENEDEN_DEV_MAIL_LOG=1`, or verify `RESEND_API_KEY` + `AUTH_EMAIL_FROM` / `SMTP_HOST` + `AUTH_EMAIL_FROM`. In production without a provider the UI shows an email-configuration warning instead of leaking codes.
+- **Google button missing on `/login`:** set both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and add `${APP_URL}/api/auth/callback/google` in Google Cloud Console. Only existing or invited emails are allowed while public signup is locked.
 - **Restore fails with active connections:** stop `web` and `worker` first, then restore.
 - **Worker doesn't run scrapes:** confirm the worker container is running and `OPENEDEN_DEMO_MODE` matches your intent. In demo mode runs use mocked data and never call Apify.
