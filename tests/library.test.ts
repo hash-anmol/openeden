@@ -17,6 +17,9 @@ import { runLibrarySync } from "@/server/library/sync";
 
 const runId = `${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
 const PREFIX = `luk42${runId}`;
+const REGISTER_TOKEN = `luk64-register-token-${runId}-secret`;
+let previousRegisterToken: string | undefined;
+let previousOpenRegistration: string | undefined;
 
 const track = {
   instances: new Set<string>(),
@@ -48,6 +51,7 @@ async function createInstance(
   const res = await createInstanceRoute(
     jsonRequest("http://localhost/api/v1/instances", {
       method: "POST",
+      headers: { authorization: `Bearer ${REGISTER_TOKEN}` },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     }),
   );
@@ -258,6 +262,10 @@ async function cleanup(): Promise<void> {
 }
 
 beforeAll(async () => {
+  previousRegisterToken = process.env.LIBRARY_REGISTER_TOKEN;
+  previousOpenRegistration = process.env.LIBRARY_OPEN_REGISTRATION;
+  process.env.LIBRARY_REGISTER_TOKEN = REGISTER_TOKEN;
+  delete process.env.LIBRARY_OPEN_REGISTRATION;
   const { rows } = await pool.query<{ id: string }>("select id from users limit 1");
   ownerUserId = rows[0]?.id ?? "usr-seed-admin";
   server = createServer(async (req, res) => {
@@ -319,6 +327,10 @@ afterAll(async () => {
   try {
     await cleanup();
   } finally {
+    if (previousRegisterToken === undefined) delete process.env.LIBRARY_REGISTER_TOKEN;
+    else process.env.LIBRARY_REGISTER_TOKEN = previousRegisterToken;
+    if (previousOpenRegistration === undefined) delete process.env.LIBRARY_OPEN_REGISTRATION;
+    else process.env.LIBRARY_OPEN_REGISTRATION = previousOpenRegistration;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections?.();

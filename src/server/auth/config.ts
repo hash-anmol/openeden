@@ -1,8 +1,10 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/lib/db";
 import { accounts, sessions, users, verifications } from "@/db/schema";
 import { env } from "@/lib/env";
+import { isPublicSignUpAllowed } from "./signup";
 
 export const auth = betterAuth({
   appName: "OpenEden",
@@ -44,6 +46,16 @@ export const auth = betterAuth({
       secure: env.APP_URL.startsWith("https://"),
       httpOnly: true,
     },
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (!ctx.path?.startsWith("/sign-up")) return;
+      if (await isPublicSignUpAllowed(ctx.request, ctx.body)) return;
+      throw APIError.from("FORBIDDEN", {
+        code: "SIGN_UP_DISABLED",
+        message: "Public sign-up is disabled.",
+      });
+    }),
   },
 });
 

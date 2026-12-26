@@ -28,6 +28,8 @@ import { PostText } from "@/components/discover/PostCard";
 import { PostMediaViewer } from "@/components/discover/PostMediaViewer";
 import { AvatarImage } from "@/components/discover/SafeImage";
 import { SavePicker } from "@/components/discover/SavePicker";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { postAgentContext } from "@/lib/agents/context";
 import { StudyTitleFrameButton } from "@/components/discover/StudyTitleFrameButton";
 import { TranscriptPanel } from "@/components/discover/TranscriptPanel";
 import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
@@ -573,6 +575,21 @@ export function PostDetailModal({
                   )}{" "}
                   {agentCopied ? "Copied reference" : "Copy Agent Reference"}
                 </button>
+                <AgentSendButton
+                  id="pd-send-agent"
+                  className="btn"
+                  context={postAgentContext({
+                    postId: detail.id,
+                    postUrl: detail.url,
+                    platform: detail.platform,
+                    kind: detail.kind,
+                    mediaKind: detail.media?.type ?? null,
+                    creatorHandle: creator.handle,
+                    creatorName: creator.name,
+                    title: detail.text.slice(0, 80),
+                    excerpt: detail.text,
+                  })}
+                />
                 {isYouTube ? (
                   <StudyTitleFrameButton
                     id="pd-study-title-frame"

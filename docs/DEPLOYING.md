@@ -28,6 +28,9 @@ Copy `.env.example` to `.env` and fill the values. `./install.sh` and `scripts/s
 | `AUTH_TRUSTED_ORIGINS` | no | Comma-separated extra origins allowed to sign in (LAN/tailnet previews, alternate domains). |
 | `OPENEDEN_INSTANCE_ID` | yes | Random instance identifier (`oe-…`), returned by `/api/health` and attached to Library contributions. |
 | `LIBRARY_BASE_URL` | no | Base URL of a hosted OpenEden Library API. Leave empty in local/demo mode. |
+| `LIBRARY_REGISTER_TOKEN` | no | Bearer token for `POST /api/v1/instances` when registering a contributing instance. |
+| `LIBRARY_OPEN_REGISTRATION` | no | `true` = allow unauthenticated `POST /api/v1/instances` (local dev/demo only; default closed). |
+| `ALLOW_OPEN_SIGNUP` | no | `true` = allow public email signup (default closed; first-run uses `/setup` and invite tokens also work). |
 | `OPENEDEN_DEMO_MODE` | no | `1` = mocked Apify client and fixture runs (no network/spend); `0` = real Apify API calls with the workspace's encrypted token. |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | demo only | Credentials created by `pnpm db:seed` / `pnpm setup:local`. Change them for anything reachable by others; never use demo credentials in production. |
 | `SEED_DEMO` | demo only | Set to `1` when running seed scripts for the demo snapshot. |
@@ -153,7 +156,7 @@ curl -fsS http://localhost:3000/api/health
 
 - **Workers:** `docker compose up -d --scale worker=3`. Workers share the Postgres-backed pg-boss queue, budget reservation locks and one-active-run-per-connection constraint, so multiple replicas are safe.
 - **Scheduled jobs:** the worker registers the scheduler cron (`*/15 * * * *`) and weekly raw-payload retention; daily scrape times come from each workspace's schedule/timezone.
-- **Health:** `GET /api/health` runs `select 1` against Postgres and reports `{ status, db, demoMode, instanceId, timestamp }` (`503` if the database is unavailable). The Docker healthchecks use this endpoint.
+- **Health:** `GET /api/health` runs `select 1` against Postgres and reports `{ status, db }` (`503` if the database is unavailable). The Docker healthchecks use this endpoint.
 - **Logs:** `docker compose logs -f web worker migrate`. Apify tokens are never logged by the app.
 - **Retention:** raw JSON payloads on posts older than 30 days are cleared by a cleanup job while normalized posts/metrics remain.
 

@@ -17,6 +17,8 @@ import {
 import { categoryFlagsForPost } from "@/lib/discover/filters";
 import { tagColorClass } from "@/lib/tags";
 import { MediaBlock } from "@/components/discover/MediaBlock";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { postAgentContext } from "@/lib/agents/context";
 import { AvatarImage } from "@/components/discover/SafeImage";
 import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
@@ -193,6 +195,23 @@ export function PostCard({
           ) : null}
         </div>
         <div className="post-head-right">
+          <AgentSendButton
+            id={`ai-${post.id}`}
+            iconOnly
+            className="post-ai-btn"
+            title={`Quick action for ${creator.name}`}
+            context={postAgentContext({
+              postId: post.id,
+              postUrl: post.url,
+              platform: post.platform,
+              kind: post.kind,
+              mediaKind: post.media?.type ?? null,
+              creatorHandle: creator.handle,
+              creatorName: creator.name,
+              title: post.text.slice(0, 80),
+              excerpt: post.text,
+            })}
+          />
           <button
             type="button"
             className={`save-btn ${saved ? "saved" : ""}`}

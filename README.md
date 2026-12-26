@@ -255,9 +255,9 @@ Each platform has a primary actor and a fallback selectable in **Scraping** or *
 - **Back up `OPENEDEN_MASTER_KEY`:** Losing it makes stored encrypted Apify tokens unrecoverable. Keep it in a secret manager separately from database backups.
 - **Apify tokens are write-only:** Encrypted at rest, decrypted only inside server/worker code, never logged, and returned only as a masked last 4.
 - **Shared Library privacy:** Only public creator/post fields leave an opted-in instance — never Apify keys, lists, notes, workspace/user IDs, emails, or media binaries.
-- **Before exposing an instance to the public internet:** Keep new deployments on `localhost`, a private LAN, or a VPN/Tailscale tailnet until these two hardening items are closed:
-  1. Email sign-up is currently open in Better Auth (`src/server/auth/config.ts`), and a signed-in user without a workspace membership falls back to the default workspace (`src/server/auth/helpers.ts`).
-  2. `POST /api/v1/instances` is currently unauthenticated (designed for local/demo Shared Library testing).
+- **Authentication and signup:** Authenticated pages and APIs require a valid session with a workspace membership; unknown users get no default workspace. Public self-registration is disabled in Better Auth by default and only opens with `ALLOW_OPEN_SIGNUP=true` or a valid invite token. First-run `/setup?token=…` uses `SETUP_TOKEN` and locks atomically after the first admin/workspace is created.
+- **Shared Library registration:** `POST /api/v1/instances` requires a workspace session or `Authorization: Bearer <LIBRARY_REGISTER_TOKEN>`; set `LIBRARY_OPEN_REGISTRATION=true` only for local/demo development.
+- **Health endpoint:** `GET /api/health` is public and returns only `{ status, db }`.
 
 Also set `OPENEDEN_DEMO_MODE=0`, remove or change `SEED_ADMIN_*`, and configure HTTPS (`SITE_ADDRESS` + `APP_URL` with Caddy or your own reverse proxy).
 
@@ -320,6 +320,9 @@ See [`docs/DEPLOYING.md`](docs/DEPLOYING.md) for the complete self-hosting refer
 | `AUTH_TRUSTED_ORIGINS` | Optional comma-separated extra origins allowed to sign in. |
 | `OPENEDEN_INSTANCE_ID` | Random instance identifier (`oe-…`). |
 | `LIBRARY_BASE_URL` | Optional hosted Library API base URL (empty = local-only). |
+| `LIBRARY_REGISTER_TOKEN` | Bearer token accepted by `POST /api/v1/instances` (workspace sessions are also accepted). |
+| `LIBRARY_OPEN_REGISTRATION` | `true` = allow unauthenticated instance registration for local dev/demo only (default closed). |
+| `ALLOW_OPEN_SIGNUP` | `true` = re-enable public email signup (disabled by default; invite tokens also work). |
 | `OPENEDEN_DEMO_MODE` | `1` = mocked Apify & fixtures; `0` = live Apify calls. |
 | `SEED_DEMO`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Local demo seeding only (`pnpm db:seed` / `pnpm setup:local`). |
 | `SITE_ADDRESS` | Optional domain for the `caddy` automatic HTTPS profile. |

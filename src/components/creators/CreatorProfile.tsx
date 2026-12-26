@@ -34,6 +34,8 @@ import type {
 import { topPercentileLabel } from "@/lib/scoring";
 import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
 import { TagChip } from "@/components/tags/TagPicker";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { creatorAgentContext } from "@/lib/agents/context";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
 import { SafeImage } from "@/components/discover/SafeImage";
@@ -1018,6 +1020,16 @@ export function CreatorProfile({
                 <CreatorIcon name="refresh" size={15} /> {retrying ? "Retrying…" : "Retry now"}
               </button>
             ) : null}
+            <AgentSendButton
+              id="profile-send-agent"
+              className="btn sm"
+              context={creatorAgentContext({
+                creatorHandle: creator.handle,
+                creatorName: creator.name,
+                profileUrl: externalUrl,
+                platform,
+              })}
+            />
           </div>
           <span style={{ fontSize: 12, color: "var(--dim)" }}>
             {platformMeta.name} · tracked profile

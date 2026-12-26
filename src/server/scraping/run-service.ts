@@ -27,6 +27,13 @@ export interface ScrapeRunScopeInput {
   scrapeKind?: ScrapeKind | null;
 }
 
+export interface CreateRunTarget {
+  type: "workspace" | "creator";
+  creatorId?: string;
+  handle?: string;
+  platform?: string;
+}
+
 export interface CreateRunInput extends ScrapeRunScopeInput {
   workspaceId: string;
   trigger: RunTrigger;
@@ -35,6 +42,8 @@ export interface CreateRunInput extends ScrapeRunScopeInput {
   debounceSeconds?: number;
   platformKey?: string;
   allowMerge?: boolean;
+  target?: CreateRunTarget;
+  note?: string;
 }
 
 export interface ScrapeRunQueueMessage {
@@ -170,7 +179,13 @@ async function findConfigsForScope(
   client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> },
   workspaceId: string,
   settings: ReturnType<typeof mapSettingsRow>,
+  target?: CreateRunTarget,
 ): Promise<PlanConfigInput[]> {
+  const configParams: unknown[] = [workspaceId];
+  const targetFilter =
+    target?.type === "creator" && target.creatorId
+      ? (configParams.push(target.creatorId), " and a.creator_id = $2")
+      : "";
   const configRes = await client.query(
     `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
             tc.last_run_at, tc.next_run_at, tc.dead_letter_at,
@@ -180,8 +195,8 @@ async function findConfigsForScope(
        from tracking_configs tc
        left join creator_platform_accounts a on a.id = tc.account_id
        left join creators c on c.id = a.creator_id
-      where tc.workspace_id = $1`,
-    [workspaceId],
+      where tc.workspace_id = $1${targetFilter}`,
+    configParams,
   );
   return configRes.rows.map((row) => {
     const accountEnabled =
@@ -295,7 +310,7 @@ async function createOrMergeRun(
       throw new ScrapingPausedError(settings.scrapingPauseReason);
     }
 
-    const configs = await findConfigsForScope(client, input.workspaceId, settings);
+    const configs = await findConfigsForScope(client, input.workspaceId, settings, input.target);
     const overrides = normalizeActorOverrides({
       ...connection.actorConfig,
       ...settings.actorChoices,
@@ -545,6 +560,8 @@ async function createOrMergeRun(
             scrapeKind: kindInput,
             dueOnly: dueOnlyInput,
             batchCount: initialBatchCount,
+            ...(input.target ? { target: input.target } : {}),
+            ...(input.note ? { note: input.note } : {}),
           }),
           `scrape-run:${runId}`,
           now.toISOString(),
@@ -575,9 +592,16 @@ async function createOrMergeRun(
           now.toISOString(),
         ],
       );
+      if (input.note) {
+        await client.query(
+          "update scrape_runs set note = $1 where id = $2 and workspace_id = $3",
+          [input.note, runId, input.workspaceId],
+        );
+      }
       await client.query("commit");
       resultRun = {
         ...mapRunRow(insertRes.rows[0]),
+        ...(input.note ? { note: input.note } : {}),
         accountLabel: executableAccountLabel,
         accountLast4: executableAccountLast4,
       };
@@ -602,8 +626,7 @@ async function createOrMergeRun(
         msg.batchCount = batchCount;
       }
       jobMessage = msg;
-    }
-  } catch (err) {
+    }  } catch (err) {
     await client.query("rollback").catch(() => undefined);
     throw err;
   } finally {
