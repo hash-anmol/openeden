@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getActiveContextForHeaders } from "@/server/auth/helpers";
 import { camelizeKeys } from "@/lib/library/public";
 import {
   createIngestInstance,
+  extractBearerToken,
   InstanceConflictError,
+  isLibraryOpenRegistrationEnabled,
+  validateLibraryRegisterToken,
 } from "@/server/library/instances";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +22,29 @@ const BodySchema = z
   })
   .strict();
 
+async function isRegistrationAuthorized(request: Request): Promise<boolean> {
+  if (isLibraryOpenRegistrationEnabled()) return true;
+  const bearer = extractBearerToken(request.headers.get("authorization"));
+  if (validateLibraryRegisterToken(bearer)) return true;
+  try {
+    const ctx = await getActiveContextForHeaders(request.headers);
+    return Boolean(ctx);
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request) {
+  if (!(await isRegistrationAuthorized(request))) {
+    return NextResponse.json(
+      { error: "Unauthorized", code: "unauthorized" },
+      {
+        status: 401,
+        headers: { "Cache-Control": "no-store", "WWW-Authenticate": "Bearer" },
+      },
+    );
+  }
+
   let rawText = "";
   try {
     rawText = await request.text();

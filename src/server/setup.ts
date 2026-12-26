@@ -1,17 +1,31 @@
-import { timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { hashPassword } from "better-auth/crypto";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { auth } from "@/server/auth/config";
 import {
+  accounts,
   DEFAULT_CREATOR_TYPES,
   DEFAULT_OUTLIER_RULES,
   instanceSettings,
   providerConnections,
+  users,
   workspaceMembers,
   workspaceSettings,
   workspaces,
 } from "@/db/schema";
+
+export class SetupError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = "SetupError";
+    this.status = status;
+    this.code = code;
+  }
+}
 
 export function validateSetupToken(token: string | null | undefined): boolean {
   if (!token) return false;
@@ -22,8 +36,16 @@ export function validateSetupToken(token: string | null | undefined): boolean {
 
 export async function getSetupState() {
   const [instance] = await db.select().from(instanceSettings).limit(1);
+  const [userCount] = await db.select({ n: sql<number>`count(*)::int` }).from(users);
+  const [workspaceCount] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(workspaces);
+  const initialized =
+    Boolean(instance?.setupLocked) ||
+    Number(userCount?.n ?? 0) > 0 ||
+    Number(workspaceCount?.n ?? 0) > 0;
   return {
-    locked: instance?.setupLocked ?? false,
+    locked: initialized,
     demoMode: instance?.demoMode ?? env.OPENEDEN_DEMO_MODE === "1",
   };
 }
@@ -57,27 +79,56 @@ export interface BootstrapInput {
 }
 
 export async function bootstrapFirstAdmin(input: BootstrapInput) {
-  const { locked } = await getSetupState();
-  if (locked) throw new Error("Setup is already locked");
-  if (!validateSetupToken(input.token)) throw new Error("Invalid setup token");
+  if (!validateSetupToken(input.token)) {
+    throw new SetupError("Invalid setup token", 403, "invalid_setup_token");
+  }
+  const initialState = await getSetupState();
+  if (initialState.locked) {
+    throw new SetupError("Setup is already locked", 409, "setup_already_initialized");
+  }
 
-  const signedUp = await auth.api.signUpEmail({
-    body: {
-      name: input.name || "Workspace Admin",
-      email: input.email,
-      password: input.password,
-    },
-    headers: input.headers,
-  });
+  const passwordHash = await hashPassword(input.password);
+  const suffix = randomUUID().replace(/-/g, "");
+  const userId = `usr-${suffix}`;
+  const accountId = `acc-${suffix}`;
+  const workspaceId = `ws-${suffix.slice(0, 16)}`;
+  const memberId = `mem-${suffix.slice(0, 16)}`;
+  const slug =
+    (input.workspaceName || "OpenEden Workspace")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "openeden-workspace";
+  const demoMode = env.OPENEDEN_DEMO_MODE === "1";
 
-  const userId = signedUp.user.id;
-  const slug = (input.workspaceName || "OpenEden Workspace")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "openeden-workspace";
-
-  const workspaceId = `ws-${userId.slice(0, 12)}`;
   await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('openeden:setup-bootstrap'))`);
+    const [instance] = await tx.select().from(instanceSettings).limit(1);
+    const [userCount] = await tx.select({ n: sql<number>`count(*)::int` }).from(users);
+    const [workspaceCount] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(workspaces);
+    if (
+      instance?.setupLocked ||
+      Number(userCount?.n ?? 0) > 0 ||
+      Number(workspaceCount?.n ?? 0) > 0
+    ) {
+      throw new SetupError("Setup is already locked", 409, "setup_already_initialized");
+    }
+
+    await tx.insert(users).values({
+      id: userId,
+      name: input.name || "Workspace Admin",
+      email: input.email.toLowerCase(),
+      emailVerified: true,
+      role: "admin",
+    });
+    await tx.insert(accounts).values({
+      id: accountId,
+      accountId: userId,
+      providerId: "credential",
+      userId,
+      password: passwordHash,
+    });
     await tx.insert(workspaces).values({
       id: workspaceId,
       name: input.workspaceName || "OpenEden Workspace",
@@ -88,14 +139,14 @@ export async function bootstrapFirstAdmin(input: BootstrapInput) {
       onboardingComplete: false,
     });
     await tx.insert(workspaceMembers).values({
-      id: `mem-${userId.slice(0, 12)}`,
+      id: memberId,
       workspaceId,
       userId,
       role: "owner",
     });
     await tx.insert(workspaceSettings).values({
       workspaceId,
-      demoMode: env.OPENEDEN_DEMO_MODE === "1",
+      demoMode,
       outlierRules: DEFAULT_OUTLIER_RULES,
       creatorTypes: DEFAULT_CREATOR_TYPES,
     });
@@ -104,7 +155,7 @@ export async function bootstrapFirstAdmin(input: BootstrapInput) {
       workspaceId,
       provider: "apify",
       label: "Apify",
-      status: env.OPENEDEN_DEMO_MODE === "1" ? "demo" : "invalid",
+      status: demoMode ? "demo" : "invalid",
       last4: null,
     });
     await tx
@@ -115,7 +166,7 @@ export async function bootstrapFirstAdmin(input: BootstrapInput) {
         setupLocked: true,
         adminUserId: userId,
         defaultWorkspaceId: workspaceId,
-        demoMode: env.OPENEDEN_DEMO_MODE === "1",
+        demoMode,
       })
       .onConflictDoUpdate({
         target: instanceSettings.id,
@@ -123,6 +174,7 @@ export async function bootstrapFirstAdmin(input: BootstrapInput) {
           setupLocked: true,
           adminUserId: userId,
           defaultWorkspaceId: workspaceId,
+          demoMode,
           updatedAt: new Date(),
         },
       });
