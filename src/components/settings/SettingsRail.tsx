@@ -128,7 +128,7 @@ export function SettingsRail({ snapshot }: { snapshot: SettingsSnapshot }) {
         </div>
         <div className="rail-note" style={{ borderTop: "none", paddingTop: 0, marginTop: 0 }}>
           {snapshot.workspace.demoMode
-            ? "Demo mode is on. Scrapes run against mocked Apify actor data with no external network calls and no spend. Outlier rules, creator types, connections and Library preferences still persist to your local database."
+            ? "Demo mode is on. Scrapes run against mocked Apify actor data with no external network calls and no spend. Outlier rules, tags, connections and Library preferences still persist to your local database."
             : "OpenEden is open-source and self-hostable under AGPL-3.0. Apify keys are encrypted at rest with AES-256-GCM, and only public post data is shared with the OpenEden Library when opted in."}
         </div>
       </div>

@@ -10,6 +10,7 @@ import {
   postScores,
   savedPosts,
 } from "@/db/schema";
+import { loadTagsForCreators, loadTagsForPosts } from "@/server/tags/load";
 import type {
   CreatorOption,
   ListApiItem,
@@ -606,6 +607,7 @@ export async function getListDetail(
     .orderBy(asc(listCreators.addedAt));
 
   const creatorIds = listCreatorRows.map((c) => c.id);
+  const creatorTagsMap = await loadTagsForCreators(workspaceId, creatorIds);
   const accountRows = creatorIds.length
     ? await db
         .select({
@@ -664,6 +666,7 @@ export async function getListDetail(
       postCount: stats?.postCount ?? 0,
       medianViews: account ? account.medianViews : null,
       bestMultiple: stats?.best ?? null,
+      tags: creatorTagsMap.get(c.id) ?? [],
     };
   });
 
@@ -748,14 +751,16 @@ export async function getListDetail(
       medianViews: p.medianViews,
       multiple,
       percentile,
+      tags: [],
       _metric: p.positiveMetric,
     });
   }
 
+  const postTagMap = await loadTagsForPosts(workspaceId, [...postsById.keys()]);
   const postViews: ListPostView[] = [...postsById.values()].map(
     ({ _metric, ...rest }) => {
       void _metric;
-      return rest;
+      return { ...rest, tags: postTagMap.get(rest.id) ?? [] };
     },
   );
 

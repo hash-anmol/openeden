@@ -19,7 +19,6 @@ import {
   percentileTone,
   ratioTone,
   relTime,
-  typeTagClass,
 } from "@/lib/creators/format";
 import {
   trackingDraftFrom,
@@ -34,6 +33,8 @@ import type {
   ProfilePost,
 } from "@/lib/creators/types";
 import { topPercentileLabel } from "@/lib/scoring";
+import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
+import { TagChip } from "@/components/tags/TagPicker";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
 import { CreatorAvatar } from "./CreatorAvatar";
@@ -117,6 +118,13 @@ function ProfilePostCard({
           </div>
         </div>
         <div className="post-text">{post.text}</div>
+        {(post.tags ?? []).length > 0 ? (
+          <div className="post-tag-row">
+            {(post.tags ?? []).map((tag) => (
+              <TagChip key={tag.id} tag={tag} readOnly />
+            ))}
+          </div>
+        ) : null}
         {media ? (
           <div className="post-media">
             <img src={media.src} alt="" loading="lazy" />
@@ -167,7 +175,7 @@ export function CreatorProfile({
 }) {
   const router = useRouter();
   const { stats, posts, asOf } = profile;
-  const [creator, setCreator] = useState(profile.creator);
+  const [creator, setCreator] = useState<ProfileCreator>(profile.creator);
   const [account, setAccount] = useState(profile.account);
   const [lists, setLists] = useState(profile.lists);
   useEffect(() => setCreator(profile.creator), [profile.creator]);
@@ -835,7 +843,13 @@ export function CreatorProfile({
           <div className="profile-name-row">
             <h1 className="profile-name">{creator.name}</h1>
             {account.verified ? <VerifiedBadge size={15} /> : null}
-            <span className={`type-tag ${typeTagClass(creator.type)}`}>{creator.type}</span>
+            <CreatorTagEditor
+              creatorHandle={creator.handle}
+              creatorTags={creator.tags ?? []}
+              variant="profile"
+              onTagsChange={(tags) => setCreator((prev) => ({ ...prev, tags }))}
+              onError={(message) => setToast(message)}
+            />
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
               <button
                 type="button"

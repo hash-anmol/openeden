@@ -38,6 +38,7 @@ import { EmptyFeed, PostTable } from "@/components/discover/PostTable";
 import { PostDetailModal } from "@/components/discover/PostDetailModal";
 import { DiscoverFeedSkeleton } from "@/components/discover/FeedSkeleton";
 import { DIcon } from "@/components/discover/icons";
+import { TagFilterPills } from "@/components/tags/TagFilterPills";
 
 type OpenMenu = "filters" | "posts" | "sort" | null;
 
@@ -239,6 +240,8 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
         minOutlier: null,
         pctTop: null,
         withinDays: null,
+        tags: [],
+        tagMode: "any",
         limit: DISCOVER_PAGE_SIZE,
       },
       { resetLimit: true },
@@ -626,6 +629,16 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
         </div>
       </div>
 
+      <TagFilterPills
+        tags={data.tags ?? []}
+        selected={activeParams.tags ?? []}
+        mode={activeParams.tagMode ?? "any"}
+        onChange={(tags, tagMode) => applyPatch({ tags, tagMode }, { resetLimit: true })}
+        idPrefix="discover"
+        countKey="postCount"
+        label="Filter posts by tag"
+      />
+
       <div className="feed-meta" id="feed-meta">
         <span>
           {metaLeft} · snapshot {meta.snapshotLabel}
@@ -709,6 +722,7 @@ export function DiscoverView({ data }: { data: DiscoverData }) {
           onToggleSaved={handleToggleSaved}
           onSavedIdsLoaded={handleSavedIdsLoaded}
           onToast={showToast}
+          tagOptions={data.tags ?? []}
         />
       ) : null}
 

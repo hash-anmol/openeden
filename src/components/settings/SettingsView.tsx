@@ -11,13 +11,14 @@ import type {
   SettingsSnapshot,
   SettingsView,
 } from "@/server/settings/types";
-import { DEFAULT_CREATOR_TYPES, DEFAULT_OUTLIER_RULES } from "@/server/settings/rules";
+import { DEFAULT_OUTLIER_RULES } from "@/server/settings/rules";
 import { AccountCard } from "./AccountCard";
 import { ApifyCard } from "./ApifyCard";
 import { LibraryCard } from "./LibraryCard";
 import { OutlierRulesCard } from "./OutlierRulesCard";
 import { PlatformsCard } from "./PlatformsCard";
 import { ScheduleCard } from "./ScheduleCard";
+import { TagsCard } from "./TagsCard";
 import { SettingsRail } from "./SettingsRail";
 import { YouTubeCard } from "./YouTubeCard";
 import { SettingsIcon } from "./icons";
@@ -45,7 +46,6 @@ const DEFAULT_DRAFT: SettingsDraft = {
   includeReplies: true,
   includeReposts: false,
   outlierRules: { ...DEFAULT_OUTLIER_RULES },
-  creatorTypes: [...DEFAULT_CREATOR_TYPES],
 };
 
 export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSnapshot }) {
@@ -92,7 +92,6 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           includeReplies: draft.includeReplies,
           includeReposts: draft.includeReposts,
           outlierRules: draft.outlierRules,
-          creatorTypes: draft.creatorTypes,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as SaveSettingsResponse;
@@ -130,7 +129,6 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     setDraft({
       ...DEFAULT_DRAFT,
       outlierRules: { ...DEFAULT_OUTLIER_RULES },
-      creatorTypes: [...DEFAULT_CREATOR_TYPES],
     });
     notify("Defaults restored — click Save changes to apply");
   }
@@ -242,7 +240,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-sub">
-            Configure scraping behavior, outlier rules and alerts. Saved settings apply to this
+            Configure scraping behavior, outlier rules, tags and alerts. Saved settings apply to this
             workspace immediately.
           </p>
         </div>
@@ -257,6 +255,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           />
           <ScheduleCard draft={draft} onChange={patchDraft} />
           <OutlierRulesCard draft={draft} onChange={patchDraft} />
+          <TagsCard initialTags={snap.tags ?? []} notify={notify} />
           <ApifyCard
             connection={snap.connection}
             apify={snap.apify}
@@ -287,7 +286,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
             <span className="sb-text">
               {unsaved ? (
                 <>
-                  <b>Unsaved changes</b> · schedule, outlier rules and creator types not saved yet
+                  <b>Unsaved changes</b> · schedule and outlier rules not saved yet
                 </>
               ) : (
                 <>
