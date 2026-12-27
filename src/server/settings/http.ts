@@ -39,6 +39,16 @@ export function settingsErrorResponse(error: unknown): NextResponse {
   if (error instanceof SettingsValidationError) {
     return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
   }
+  if (
+    error &&
+    typeof error === "object" &&
+    (error as { code?: unknown }).code === "NOT_FOUND"
+  ) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Not found", code: "NOT_FOUND" },
+      { status: 404 },
+    );
+  }
   console.error(
     "[api/settings] unexpected error:",
     error instanceof Error ? error.message : "unknown",

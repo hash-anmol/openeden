@@ -1,10 +1,14 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { sha256Hex } from "@/lib/crypto";
 import { ingestIdempotency, ingestInstances } from "@/db/schema";
-import { DEFAULT_RATE_LIMIT, RATE_LIMIT_WINDOW_SECONDS } from "@/lib/library/public";
+import {
+  DEFAULT_RATE_LIMIT,
+  parseBoolEnv,
+  RATE_LIMIT_WINDOW_SECONDS,
+} from "@/lib/library/public";
 
 export type IngestInstanceRow = typeof ingestInstances.$inferSelect;
 
@@ -124,6 +128,27 @@ export function extractBearerToken(header: string | null): string | null {
   if (!header) return null;
   const match = header.match(/^\s*Bearer\s+(.+?)\s*$/i);
   return match ? match[1] : null;
+}
+
+export function isLibraryOpenRegistrationEnabled(): boolean {
+  const raw = process.env.LIBRARY_OPEN_REGISTRATION ?? env.LIBRARY_OPEN_REGISTRATION;
+  return parseBoolEnv(raw, false);
+}
+
+export function resolveLibraryRegisterToken(explicit?: string): string {
+  if (explicit && explicit.trim()) return explicit.trim();
+  return (process.env.LIBRARY_REGISTER_TOKEN ?? env.LIBRARY_REGISTER_TOKEN ?? "").trim();
+}
+
+export function validateLibraryRegisterToken(token: string | null | undefined): boolean {
+  const expected = resolveLibraryRegisterToken();
+  if (!expected || !token) return false;
+  const expectedBytes = Buffer.from(expected, "utf8");
+  const actualBytes = Buffer.from(token, "utf8");
+  return (
+    expectedBytes.length === actualBytes.length &&
+    timingSafeEqual(expectedBytes, actualBytes)
+  );
 }
 
 /**

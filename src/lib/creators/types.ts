@@ -1,4 +1,5 @@
 import type { Platform } from "@/lib/adapters/registry";
+import type { TagSummary, TagView } from "@/lib/tags";
 
 export type CreatorPlatform = Platform;
 
@@ -35,6 +36,21 @@ export interface DirectoryCreator extends TrackingState {
   location: string | null;
   joined: string | null;
   pending: boolean;
+  configId?: string | null;
+  lastRunAt?: string | null;
+  unscraped?: boolean;
+  nextRunAt?: string | null;
+  lastError?: string | null;
+  metadataStatus?: "synced" | "pending" | "none";
+  metadataPending?: boolean;
+  metadataError?: string | null;
+  metadataCheckedAt?: string | null;
+  pinActive?: boolean;
+  lastErrorKind?: string | null;
+  deadLetterAt?: string | null;
+  retryCount?: number;
+  consecutiveEmptyRuns?: number;
+  tags: TagSummary[];
 }
 
 export interface DirectoryStats {
@@ -67,7 +83,13 @@ export interface ProfileListSummary extends ListSummary {
 
 export interface ProfilePost {
   id: string;
+  platform?: string | null;
+  platformPostId?: string | null;
   text: string;
+  title: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  mediaKind: string | null;
   url: string | null;
   kind: string;
   postedAt: string;
@@ -81,6 +103,7 @@ export interface ProfilePost {
   multiple: number | null;
   percentile: number | null;
   metric: string | null;
+  tags: TagSummary[];
 }
 
 export interface ProfileCreator {
@@ -91,6 +114,7 @@ export interface ProfileCreator {
   type: string;
   avatarUrl: string | null;
   origin: string;
+  tags: TagSummary[];
 }
 
 export interface ProfileAccount extends TrackingState {
@@ -107,6 +131,20 @@ export interface ProfileAccount extends TrackingState {
   postsCount: number;
   lastScrapedAt: string | null;
   pending: boolean;
+  configId?: string | null;
+  lastRunAt?: string | null;
+  unscraped?: boolean;
+  nextRunAt?: string | null;
+  lastError?: string | null;
+  metadataStatus?: "synced" | "pending" | "none";
+  metadataPending?: boolean;
+  metadataError?: string | null;
+  metadataCheckedAt?: string | null;
+  pinActive?: boolean;
+  lastErrorKind?: string | null;
+  deadLetterAt?: string | null;
+  retryCount?: number;
+  consecutiveEmptyRuns?: number;
 }
 
 export interface ProfileStats {
@@ -140,4 +178,6 @@ export interface CreatorsDirectoryData {
   memberships: Record<string, string[]>;
   breakoutX: number;
   defaults: { includeReplies: boolean; includeReposts: boolean };
+  demoMode?: boolean;
+  tags: TagView[];
 }

@@ -14,6 +14,20 @@ function num(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function stringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item ?? "").trim()).filter(Boolean);
+  }
+  if (typeof value === "string") {
+    try {
+      return stringArray(JSON.parse(value));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export function mapRunRow(row: Record<string, unknown>): PublicRun {
   const postsByPlatform =
     row.posts_by_platform && typeof row.posts_by_platform === "object" && !Array.isArray(row.posts_by_platform)
@@ -30,6 +44,7 @@ export function mapRunRow(row: Record<string, unknown>): PublicRun {
     creators: num(row.creators),
     postsScanned: num(row.posts_scanned),
     postsNew: num(row.posts_new),
+    skippedDuplicates: num(row.skipped_duplicates),
     postsByPlatform,
     costUsd: num(row.cost_usd),
     reservedUsd: num(row.reserved_usd),
@@ -39,9 +54,19 @@ export function mapRunRow(row: Record<string, unknown>): PublicRun {
     logs: Array.isArray(row.logs) ? (row.logs as RunLog[]) : [],
     steps: Array.isArray(row.steps) ? (row.steps as RunStep[]) : [],
     actor: row.actor ? String(row.actor) : null,
+    connectionId: row.connection_id ? String(row.connection_id) : null,
+    accountLabel: row.account_label ? String(row.account_label) : null,
+    accountLast4: row.account_last4 ? String(row.account_last4) : null,
     apifyRunId: row.apify_run_id ? String(row.apify_run_id) : null,
     datasetId: row.dataset_id ? String(row.dataset_id) : null,
     createdAt: iso(row.created_at) ?? new Date(0).toISOString(),
+    targetConfigIds: stringArray(row.target_config_ids),
+    dueOnly: Boolean(row.due_only),
+    platforms: stringArray(row.platforms),
+    scrapeKind:
+      row.scrape_kind === "backfill" || row.scrape_kind === "ongoing"
+        ? row.scrape_kind
+        : null,
   };
 }
 

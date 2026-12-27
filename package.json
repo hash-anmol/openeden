@@ -29,6 +29,8 @@
     "auth:generate": "npx @better-auth/cli generate --config src/server/auth/config.ts --output drizzle/0000_auth.sql"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.31",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "better-auth": "1.7.31",
     "drizzle-orm": "0.45.4",
     "next": "15.5.31",

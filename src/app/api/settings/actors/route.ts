@@ -12,7 +12,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const PlatformEnum = z.enum(["x", "linkedin", "instagram", "youtube"]);
+const PlatformEnum = z.enum(["x", "linkedin", "instagram", "youtube", "substack"]);
 
 const EntrySchema = z
   .object({

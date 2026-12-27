@@ -16,7 +16,7 @@ import {
   parseBoolEnv,
   sanitizeMedia,
 } from "@/lib/library/public";
-import { resolveLocalIngestToken } from "./instances";
+import { resolveLibraryRegisterToken, resolveLocalIngestToken } from "./instances";
 
 export interface LibraryOutboxOptions {
   workspaceId: string;
@@ -29,6 +29,7 @@ export interface LibraryOutboxOptions {
   maxBatches?: number;
   now?: Date;
   registerInstance?: boolean;
+  registerToken?: string;
 }
 
 export interface LibraryOutboxSummary {
@@ -69,12 +70,19 @@ export async function ensureInstanceRegistered(args: {
   instanceId: string;
   token: string;
   fetchImpl: typeof fetch;
+  registerToken?: string;
 }): Promise<void> {
   const cacheKey = `${args.baseUrl}|${args.instanceId}|${hashPayload(args.token).slice(0, 12)}`;
   if (registeredInstances.has(cacheKey)) return;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  const registerToken = resolveLibraryRegisterToken(args.registerToken);
+  if (registerToken) headers.Authorization = `Bearer ${registerToken}`;
   const res = await args.fetchImpl(libraryUrl(args.baseUrl, "/instances"), {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: JSON.stringify({ instanceId: args.instanceId, token: args.token }),
     signal: AbortSignal.timeout(20_000),
   });
@@ -386,7 +394,13 @@ export async function runLibraryOutbox(
 
     try {
       if (!registered && options.registerInstance !== false) {
-        await ensureInstanceRegistered({ baseUrl, instanceId, token, fetchImpl });
+        await ensureInstanceRegistered({
+          baseUrl,
+          instanceId,
+          token,
+          fetchImpl,
+          registerToken: options.registerToken,
+        });
       }
       registered = true;
 

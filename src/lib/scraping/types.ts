@@ -1,7 +1,9 @@
-import type { Platform } from "@/lib/adapters/registry";
+import type { Platform, PlatformActorOption } from "@/lib/adapters/registry";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
-export type RunTrigger = "scheduled" | "manual" | "onboarding";
+export type RunTrigger = "scheduled" | "manual" | "onboarding" | "auto";
+export type ScrapeKind = "backfill" | "ongoing";
 
 export const ACTIVE_RUN_STATUSES: RunStatus[] = ["queued", "running"];
 export const TERMINAL_RUN_STATUSES: RunStatus[] = ["succeeded", "partial", "failed"];
@@ -32,6 +34,7 @@ export interface PublicRun {
   creators: number;
   postsScanned: number;
   postsNew: number;
+  skippedDuplicates: number;
   postsByPlatform: Record<string, number>;
   costUsd: number;
   reservedUsd: number;
@@ -41,9 +44,16 @@ export interface PublicRun {
   logs: RunLog[];
   steps: RunStep[];
   actor: string | null;
+  connectionId: string | null;
+  accountLabel: string | null;
+  accountLast4: string | null;
   apifyRunId: string | null;
   datasetId: string | null;
   createdAt: string;
+  targetConfigIds: string[];
+  dueOnly: boolean;
+  platforms: string[];
+  scrapeKind: ScrapeKind | null;
 }
 
 export interface PublicConnection {
@@ -68,6 +78,7 @@ export interface PlatformCard {
   actor: string;
   primaryActor: string;
   fallbackActor: string;
+  actorOptions: PlatformActorOption[];
   actorChoice: string;
   usingFallback: boolean;
   enabled: boolean;
@@ -87,6 +98,63 @@ export interface LibrarySummary {
   lastSyncAt: string | null;
 }
 
+export interface ProjectedSpendPlatform {
+  platform: Platform;
+  creators: number;
+  postCap: number;
+  estimatedUsd: number;
+}
+
+export interface ProjectedSpendPreview {
+  estimated: true;
+  unscrapedCreators: number;
+  platforms: ProjectedSpendPlatform[];
+  estimatedTotalUsd: number;
+  disclaimer: string;
+}
+
+export interface CircuitBreakerView {
+  platform: Platform;
+  state: "closed" | "open";
+  tripped: boolean;
+  consecutiveErrors: number;
+  openedAt: string | null;
+  openUntil: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+  threshold: number;
+  cooldownMinutes: number;
+}
+
+export interface DeadLetterCreatorView {
+  configId: string;
+  accountId: string | null;
+  creatorId: string | null;
+  handle: string;
+  name: string;
+  platform: string;
+  lastError: string | null;
+  lastErrorKind: string | null;
+  lastErrorCode: string | null;
+  deadLetterAt: string;
+  retryCount: number;
+}
+
+export interface GuardrailsSnapshot {
+  paused: boolean;
+  pausedAt: string | null;
+  pauseReason: string | null;
+  dailyBudgetCapUsd: number | null;
+  dailySpendUsd: number;
+  dailyRemainingUsd: number | null;
+  monthlyCapUsd: number;
+  monthlySpendUsd: number;
+  cacheDedupTtlHours: number;
+  circuitBreakers: CircuitBreakerView[];
+  deadLetters: DeadLetterCreatorView[];
+  projectedBackfill: ProjectedSpendPreview;
+}
+
 export interface ScrapingStats {
   trackedCreators: number;
   postsTotal: number;
@@ -97,6 +165,8 @@ export interface ScrapingStats {
   dailyTime: string;
   timezone: string;
   enabledPlatforms: Platform[];
+  scrapingPaused: boolean;
+  pausedReason: string | null;
 }
 
 export interface ScrapingSnapshot {
@@ -112,7 +182,9 @@ export interface ScrapingSnapshot {
   runs: PublicRun[];
   platforms: PlatformCard[];
   connection: PublicConnection;
+  accounts: PublicApifyAccount[];
   library: LibrarySummary;
+  guardrails: GuardrailsSnapshot;
   demoMode: boolean;
 }
 
@@ -132,10 +204,13 @@ export interface TestConnectionResponse {
   demo: boolean;
   last4?: string | null;
   testedAt?: string;
+  account?: PublicApifyAccount;
+  accounts?: PublicApifyAccount[];
 }
 
 export interface ConnectionResponse {
   connection: PublicConnection;
+  accounts?: PublicApifyAccount[];
 }
 
 export interface ActorsResponse {

@@ -42,10 +42,31 @@ export function PlatformsCard({
     <section className="settings-card" id="set-platforms">
       <CardHead icon="zap" title="Platforms" />
       <p className="sc-sub">
-        All four platforms are built in. Each runs through its own Apify actor on your workspace key.
+        X, LinkedIn, Instagram, YouTube and Substack are built in. Paid platforms run through
+        Apify actors on your workspace key; Substack uses free public RSS with no API key.
       </p>
       {platforms.map((platform) => {
-        const isPrimary = platform.actor === platform.primaryActor;
+        const actorOptions =
+          platform.actorOptions && platform.actorOptions.length
+            ? platform.actorOptions
+            : [
+                {
+                  slug: platform.primaryActor,
+                  label: "Recommended",
+                  role: "primary" as const,
+                  price: platform.price,
+                  unit: platform.unit,
+                  note: platform.note,
+                },
+                {
+                  slug: platform.fallbackActor,
+                  label: "Fallback",
+                  role: "fallback" as const,
+                  price: "—",
+                  unit: platform.unit,
+                  note: "Fallback actor",
+                },
+              ];
         const busy = pending === platform.key;
         return (
           <div
@@ -59,40 +80,48 @@ export function PlatformsCard({
               <div className="settings-platform-title">
                 <span className="platform-name">{platform.name}</span>
                 <span className="settings-platform-price">
-                  {platform.price} / {platform.unit}
+                  {platform.key === "substack" ? "Free RSS · $0 Apify cost" : `${platform.price} / ${platform.unit}`}
                 </span>
               </div>
               <div className="platform-sub">{platform.note}</div>
-              <div
-                className="settings-actor-opts"
-                role="radiogroup"
-                aria-label={`${platform.name} Apify actor`}
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={isPrimary}
-                  className={`settings-actor-opt ${isPrimary ? "active" : ""}`}
-                  disabled={busy}
-                  onClick={() => void chooseActor(platform, platform.primaryActor)}
+              {platform.key === "substack" ? (
+                <div className="settings-actor-opts">
+                  <span className="settings-actor-opt active settings-free-rss">
+                    <span className="settings-radio" aria-hidden="true" />
+                    <span className="settings-actor-tag">Free public RSS</span>
+                    <code>No API key required</code>
+                  </span>
+                </div>
+              ) : (
+                <div
+                  className="settings-actor-opts"
+                  role="radiogroup"
+                  aria-label={`${platform.name} Apify actor`}
                 >
-                  <span className="settings-radio" aria-hidden="true" />
-                  <span className="settings-actor-tag">Recommended</span>
-                  <code>{platform.primaryActor}</code>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={!isPrimary}
-                  className={`settings-actor-opt ${!isPrimary ? "active" : ""}`}
-                  disabled={busy}
-                  onClick={() => void chooseActor(platform, platform.fallbackActor)}
-                >
-                  <span className="settings-radio" aria-hidden="true" />
-                  <span className="settings-actor-tag">Fallback</span>
-                  <code>{platform.fallbackActor}</code>
-                </button>
-              </div>
+                  {actorOptions.map((option) => {
+                    const active = platform.actor === option.slug;
+                    return (
+                      <button
+                        key={option.slug}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`settings-actor-opt ${active ? "active" : ""}`}
+                        disabled={busy}
+                        title={option.note}
+                        onClick={() => void chooseActor(platform, option.slug)}
+                      >
+                        <span className="settings-radio" aria-hidden="true" />
+                        <span className="settings-actor-tag">
+                          {option.label}
+                          {option.estimate ? ` · ${option.price}` : ""}
+                        </span>
+                        <code>{option.slug}</code>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="platform-right">
               <span className={platform.enabled ? "pill green" : "pill gray"}>

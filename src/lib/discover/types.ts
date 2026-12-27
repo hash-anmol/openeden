@@ -1,4 +1,5 @@
 import type { OutlierRules } from "@/lib/scoring";
+import type { TagMatchMode, TagSummary, TagView } from "@/lib/tags";
 
 export type DiscoverCategory =
   | "all"
@@ -8,19 +9,20 @@ export type DiscoverCategory =
   | "greats"
   | "saved";
 
-export type DiscoverFormat = "all" | "media" | "video" | "text";
+export type DiscoverFormat = "all" | "media" | "video" | "text" | "reel";
 
 export type DiscoverSort = "outlier" | "views" | "likes" | "newest";
 
-export type DiscoverLayout = "masonry" | "list";
+export type DiscoverLayout = "masonry" | "list" | "packaging";
 
-export type DiscoverPlatform = "x" | "linkedin" | "instagram" | "youtube";
+export type DiscoverPlatform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
 export const ALL_PLATFORMS: readonly DiscoverPlatform[] = [
   "x",
   "linkedin",
   "instagram",
   "youtube",
+  "substack",
 ];
 
 export interface DiscoverParams {
@@ -38,6 +40,8 @@ export interface DiscoverParams {
   layout: DiscoverLayout;
   limit: number;
   post: string | null;
+  tags: string[];
+  tagMode: TagMatchMode;
 }
 
 export const DISCOVER_PAGE_SIZE = 36;
@@ -58,11 +62,25 @@ export const DEFAULT_DISCOVER_PARAMS: DiscoverParams = {
   layout: "masonry",
   limit: DISCOVER_PAGE_SIZE,
   post: null,
+  tags: [],
+  tagMode: "any",
 };
+
+export interface DiscoverMediaItem {
+  type?: string;
+  src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+}
 
 export interface DiscoverMedia {
   type?: string;
   src: string;
+  url?: string | null;
+  thumbnailUrl?: string | null;
+  items?: DiscoverMediaItem[];
+  variant?: string;
+  pageCount?: number;
 }
 
 export interface DiscoverCreator {
@@ -74,14 +92,24 @@ export interface DiscoverCreator {
   followers: number;
   verified: boolean;
   medianViews: number | null;
+  tags: TagSummary[];
 }
 
 export interface DiscoverPostView {
   id: string;
+  platformPostId: string | null;
   url: string | null;
   platform: string;
   kind: string;
+  title: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  mediaKind: string | null;
   text: string;
+  subtitle?: string | null;
+  excerpt?: string | null;
+  author?: string | null;
+  readingTimeMinutes?: number | null;
   postedAt: string;
   media: DiscoverMedia | null;
   views: number | null;
@@ -96,6 +124,8 @@ export interface DiscoverPostView {
   percentile: number | null;
   eligible: boolean;
   saved: boolean;
+  userNote?: string | null;
+  tags: TagSummary[];
   creator: DiscoverCreator;
 }
 
@@ -111,6 +141,7 @@ export interface DiscoverBaselineInfo {
 export interface DiscoverPostDetail extends DiscoverPostView {
   origin: string;
   baseline: DiscoverBaselineInfo | null;
+  readerText?: string | null;
 }
 
 export interface DiscoverCounts {
@@ -142,6 +173,7 @@ export interface DiscoverData {
   savedPostIds: string[];
   detail: DiscoverPostDetail | null;
   meta: DiscoverMeta;
+  tags: TagView[];
 }
 
 export interface DiscoverListOption {

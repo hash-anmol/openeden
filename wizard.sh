@@ -200,7 +200,7 @@ finish() {
 
 run_wizard() {
 
-TOTAL_STAGES=6
+TOTAL_STAGES=7
 
 local script_dir
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -525,9 +525,117 @@ while true; do
   LIBRARY_BASE_URL=""
 done
 write_env LIBRARY_BASE_URL "${LIBRARY_BASE_URL:-}"
+pause "Press Enter to configure optional passwordless sign-in"
+
+# ── Stage 5: Optional passwordless sign-in / email delivery ───────────────
+stage "Optional passwordless sign-in and email"
+say "Passwordless sign-in (magic links, 6-digit codes and passkeys) is built in."
+note "Passkeys (Touch ID / Face ID / Windows Hello) work on HTTPS or localhost; no paid service is required."
+say "For email links/codes and password resets, configure Resend or SMTP."
+note "Priority: Resend -> SMTP -> local dev console fallback. You can also configure this later."
+
+local existing_resend existing_from existing_smtp existing_gid existing_gsecret
+existing_resend=$(_existing RESEND_API_KEY || true)
+existing_from=$(_existing AUTH_EMAIL_FROM || true)
+existing_smtp=$(_existing SMTP_HOST || true)
+existing_gid=$(_existing GOOGLE_CLIENT_ID || true)
+existing_gsecret=$(_existing GOOGLE_CLIENT_SECRET || true)
+
+local provider_choice="3"
+if ! is_unset_or_placeholder "$existing_resend"; then
+  provider_choice="1"
+elif ! is_unset_or_placeholder "$existing_smtp"; then
+  provider_choice="2"
+fi
+
+say "Choose email delivery:"
+step "1 = Resend API (managed email delivery)"
+step "2 = Generic SMTP server"
+step "3 = Skip (local dev console fallback only)"
+while true; do
+  local provider_answer=""
+  printf '  %sChoose [1/2/3, Enter=%s]:%s ' "$BOLD" "$provider_choice" "$RESET"
+  read -r provider_answer || true
+  provider_answer="${provider_answer:-$provider_choice}"
+  case "$provider_answer" in
+    1)
+      ask_secret RESEND_API_KEY "Resend API key (hidden):"
+      ask AUTH_EMAIL_FROM "From address (e.g. OpenEden <login@yourdomain.com>):"
+      if is_unset_or_placeholder "$RESEND_API_KEY" || is_unset_or_placeholder "$AUTH_EMAIL_FROM"; then
+        warn "Resend needs both RESEND_API_KEY and AUTH_EMAIL_FROM. Skipping for now."
+      else
+        write_env RESEND_API_KEY "$RESEND_API_KEY"
+        write_env AUTH_EMAIL_FROM "$AUTH_EMAIL_FROM"
+      fi
+      break ;;
+    2)
+      ask SMTP_HOST "SMTP host (e.g. smtp.gmail.com):"
+      ask SMTP_PORT "SMTP port (Enter for 587):"
+      SMTP_PORT="${SMTP_PORT:-587}"
+      if [[ ! "$SMTP_PORT" =~ ^[0-9]+$ ]] || (( 10#$SMTP_PORT < 1 || 10#$SMTP_PORT > 65535 )); then
+        warn "Invalid SMTP port; using 587."
+        SMTP_PORT=587
+      fi
+      ask SMTP_USER "SMTP username (optional, Enter to skip):"
+      if [[ -n "${SMTP_USER:-}" ]]; then
+        ask_secret SMTP_PASS "SMTP password / app password (hidden):"
+      else
+        SMTP_PASS="${SMTP_PASS:-}"
+      fi
+      ask AUTH_EMAIL_FROM "From address (e.g. OpenEden <login@yourdomain.com>):"
+      if is_unset_or_placeholder "$SMTP_HOST" || is_unset_or_placeholder "$AUTH_EMAIL_FROM"; then
+        warn "SMTP needs SMTP_HOST and AUTH_EMAIL_FROM. Skipping for now."
+      else
+        write_env SMTP_HOST "$SMTP_HOST"
+        write_env SMTP_PORT "$SMTP_PORT"
+        write_env SMTP_USER "${SMTP_USER:-}"
+        write_env SMTP_PASS "${SMTP_PASS:-}"
+        write_env AUTH_EMAIL_FROM "$AUTH_EMAIL_FROM"
+        if ! is_unset_or_placeholder "$existing_resend"; then
+          write_env RESEND_API_KEY ""
+          note "Cleared previous Resend API key so SMTP is used (Resend takes priority when set)."
+        fi
+      fi
+      break ;;
+    3)
+      if ! is_unset_or_placeholder "$existing_resend" || ! is_unset_or_placeholder "$existing_smtp"; then
+        note "Keeping existing email delivery settings in ${ENV_FILE}."
+      else
+        note "Skipping external email delivery."
+      fi
+      break ;;
+    *) warn "Enter 1 for Resend, 2 for SMTP, or 3 to skip." ;;
+  esac
+done
+
+if [[ "$OPENEDEN_DEMO_MODE" == "1" || "${OPENEDEN_DEV_MAIL_LOG:-}" == "1" ]]; then
+  ask OPENEDEN_DEV_MAIL_LOG "Print sign-in links/codes to server logs? (1 yes / 0 no):"
+  OPENEDEN_DEV_MAIL_LOG="${OPENEDEN_DEV_MAIL_LOG:-1}"
+  write_env OPENEDEN_DEV_MAIL_LOG "$OPENEDEN_DEV_MAIL_LOG"
+fi
+
+say ""
+say "Optional: Google OAuth sign-in (enabled only when both values are set)."
+note "Authorized redirect URI in Google Cloud Console: ${APP_URL}/api/auth/callback/google"
+if confirm "Configure Google OAuth sign-in now?"; then
+  ask GOOGLE_CLIENT_ID "Google client ID:"
+  ask_secret GOOGLE_CLIENT_SECRET "Google client secret (hidden):"
+  if is_unset_or_placeholder "$GOOGLE_CLIENT_ID" || is_unset_or_placeholder "$GOOGLE_CLIENT_SECRET"; then
+    warn "Google OAuth needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET; skipping."
+  else
+    write_env GOOGLE_CLIENT_ID "$GOOGLE_CLIENT_ID"
+    write_env GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"
+  fi
+else
+  if ! is_unset_or_placeholder "$existing_gid" && ! is_unset_or_placeholder "$existing_gsecret"; then
+    say "Keeping existing Google OAuth settings in ${ENV_FILE}."
+  else
+    note "Google sign-in stays disabled."
+  fi
+fi
 pause "Press Enter to build and start OpenEden"
 
-# ── Stage 5: Build & start with Docker Compose ────────────────────────────
+# ── Stage 6: Build & start with Docker Compose ────────────────────────────
 stage "Build and start OpenEden"
 local compose_args=("up" "-d" "--build" "postgres" "migrate" "web" "worker")
 local use_caddy=0
@@ -570,7 +678,7 @@ else
 fi
 pause "Press Enter for first-run admin setup"
 
-# ── Stage 6: First-run admin setup ────────────────────────────────────────
+# ── Stage 7: First-run admin setup ────────────────────────────────────────
 stage "First-run admin account"
 say "OpenEden locks setup automatically once you create the first admin account."
 step "Setup URL: ${APP_URL}/setup?token=<SETUP_TOKEN>"

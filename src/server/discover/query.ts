@@ -17,6 +17,9 @@ import {
   type SearchParamsRecord,
 } from "@/lib/discover/filters";
 import { mediaSummary, snapshotDateLabel } from "@/lib/discover/format";
+import { resolveTagTokens, type TagMatchMode } from "@/lib/tags";
+import { listTags } from "@/server/tags/service";
+import { loadTagsForCreators, loadTagsForPosts } from "@/server/tags/load";
 import { DEFAULT_RULES, type OutlierRules } from "@/lib/scoring";
 
 const BASE_FROM = `
@@ -39,10 +42,19 @@ const DETAIL_FROM = `
 
 const POST_COLUMNS = `
   p.id,
+  p.platform_post_id,
   p.url,
   p.platform,
   p.kind,
+  p.title,
+  p.thumbnail_url,
+  p.duration_seconds,
+  p.media_kind,
   p.text,
+  p.raw->>'subtitle' AS subtitle,
+  p.raw->>'excerpt' AS excerpt,
+  p.raw->>'author' AS author,
+  (p.raw->>'readingTimeMinutes')::int AS reading_time_minutes,
   p.posted_at,
   p.media,
   p.views,
@@ -84,10 +96,17 @@ class ParamBag {
   }
 }
 
+const SHORT_FORM_SQL = `(p.kind = 'reel' OR p.media_kind = 'short' OR (p.platform = 'youtube' AND (COALESCE(p.url, '') ILIKE '%/shorts/%' OR lower(COALESCE(p.title, '')) LIKE '%#shorts%')))`;
+
 function formatCondition(format: DiscoverParams["format"]): string | null {
   if (format === "media") return "(p.media IS NOT NULL AND p.media::text <> 'null')";
-  if (format === "video") return "(p.media IS NOT NULL AND p.media->>'type' = 'video')";
-  if (format === "text") return "(p.media IS NULL OR p.media::text = 'null')";
+  if (format === "video") {
+    return `(p.media IS NOT NULL AND p.media->>'type' = 'video' AND NOT ${SHORT_FORM_SQL})`;
+  }
+  if (format === "reel") return SHORT_FORM_SQL;
+  if (format === "text") {
+    return `(p.media IS NULL OR p.media::text = 'null') AND NOT ${SHORT_FORM_SQL}`;
+  }
   return null;
 }
 
@@ -129,10 +148,19 @@ interface FacetRow {
 
 interface PostRow {
   id: string;
+  platform_post_id: string | null;
   url: string | null;
   platform: string;
   kind: string;
+  title: string | null;
+  thumbnail_url: string | null;
+  duration_seconds: number | null;
+  media_kind: string | null;
   text: string;
+  subtitle: string | null;
+  excerpt: string | null;
+  author: string | null;
+  reading_time_minutes: number | null;
   posted_at: Date | string;
   media: unknown;
   views: number | null;
@@ -165,6 +193,7 @@ interface DetailRow extends PostRow {
   window_days: number | null;
   method_version: string | null;
   baseline_metric: string | null;
+  reader_text: string | null;
 }
 
 function toNumber(value: unknown): number | null {
@@ -184,10 +213,19 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
   const handle = row.creator_handle || "unknown";
   return {
     id: row.id,
+    platformPostId: row.platform_post_id ?? null,
     url: row.url ?? null,
     platform: row.platform,
     kind: row.kind,
+    title: row.title ?? null,
+    thumbnailUrl: row.thumbnail_url ?? null,
+    durationSeconds: toInt(row.duration_seconds),
+    mediaKind: row.media_kind ?? null,
     text: row.text ?? "",
+    subtitle: row.subtitle ?? null,
+    excerpt: row.excerpt ?? null,
+    author: row.author ?? null,
+    readingTimeMinutes: toInt(row.reading_time_minutes),
     postedAt,
     media: mediaSummary(row.media),
     views: toInt(row.views),
@@ -202,6 +240,8 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
     percentile: toNumber(row.percentile),
     eligible: Boolean(row.eligible),
     saved: savedSet.has(row.id),
+    userNote: null,
+    tags: [],
     creator: {
       id: row.creator_id ?? null,
       name: row.creator_name || row.creator_handle || "Unknown creator",
@@ -211,6 +251,7 @@ function mapPostRow(row: PostRow, savedSet: Set<string>): DiscoverPostView {
       followers: toInt(row.followers) ?? 0,
       verified: Boolean(row.verified),
       medianViews: toInt(row.account_median_views),
+      tags: [],
     },
   };
 }
@@ -235,7 +276,48 @@ function mapDetailRow(row: DetailRow, savedSet: Set<string>): DiscoverPostDetail
     ...post,
     origin: row.origin ?? "local",
     baseline,
+    readerText: row.reader_text ?? null,
   };
+}
+
+interface DiscoverTagFilter {
+  ids: string[];
+  missing: boolean;
+  mode: TagMatchMode;
+}
+
+function tagFilterCondition(
+  bag: ParamBag,
+  workspaceId: string,
+  tagFilter: DiscoverTagFilter | null | undefined,
+): string | null {
+  if (!tagFilter) return null;
+  if (tagFilter.mode === "all") {
+    if (tagFilter.missing || tagFilter.ids.length === 0) return "false";
+    const wsParam = bag.add(workspaceId);
+    const idsParam = bag.add(tagFilter.ids);
+    const countParam = bag.add(tagFilter.ids.length);
+    return `p.id IN (
+      SELECT pt.post_id
+        FROM post_tags pt
+        JOIN tags t ON t.id = pt.tag_id
+       WHERE t.workspace_id = ${wsParam}
+         AND t.id = ANY(${idsParam}::text[])
+       GROUP BY pt.post_id
+      HAVING count(DISTINCT pt.tag_id) = ${countParam}
+    )`;
+  }
+  if (tagFilter.ids.length === 0) return "false";
+  const wsParam = bag.add(workspaceId);
+  const idsParam = bag.add(tagFilter.ids);
+  return `EXISTS (
+    SELECT 1
+      FROM post_tags pt
+      JOIN tags t ON t.id = pt.tag_id
+     WHERE pt.post_id = p.id
+       AND t.workspace_id = ${wsParam}
+       AND t.id = ANY(${idsParam}::text[])
+  )`;
 }
 
 function buildFilterConditions(
@@ -244,13 +326,16 @@ function buildFilterConditions(
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): string[] {
   const conditions = baseConditions(bag, params, true);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
 
   for (const token of params.q.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
     const tokenParam = bag.add(token);
     conditions.push(
-      `strpos(lower(concat_ws(' ', p.text, COALESCE(c.name, p.creator_name, ''), COALESCE(c.handle, a.handle, ''), COALESCE(c.type, ''), COALESCE(c.bio, ''))), ${tokenParam}) > 0`,
+      `strpos(lower(concat_ws(' ', COALESCE(p.title, ''), p.text, COALESCE(c.name, p.creator_name, ''), COALESCE(c.handle, a.handle, ''), COALESCE(c.type, ''), COALESCE(c.bio, ''))), ${tokenParam}) > 0`,
     );
   }
 
@@ -319,21 +404,33 @@ function buildFilterConditions(
   return conditions;
 }
 
-async function fetchSavedPostIds(workspaceId: string): Promise<string[]> {
-  const result = await pool.query<{ post_id: string }>(
-    `SELECT post_id FROM saved_posts WHERE workspace_id = $1 ORDER BY created_at DESC`,
+interface SavedPostNoteRow {
+  postId: string;
+  userNote: string | null;
+}
+
+async function fetchSavedPostRows(workspaceId: string): Promise<SavedPostNoteRow[]> {
+  const result = await pool.query<{ post_id: string; user_note: string | null }>(
+    `SELECT post_id, user_note FROM saved_posts WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspaceId],
   );
-  return result.rows.map((row) => row.post_id);
+  return result.rows.map((row) => ({
+    postId: row.post_id,
+    userNote: row.user_note ?? null,
+  }));
 }
 
 async function fetchStats(
+  workspaceId: string,
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): Promise<StatsRow> {
   const bag = new ParamBag();
   const conditions = baseConditions(bag, params, true);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
   const breakout = bag.add(rules.breakoutX);
   const hiddenGem = bag.add(rules.hiddenGemX);
   const hiddenFollowers = bag.add(rules.hiddenFollowers);
@@ -382,13 +479,19 @@ async function fetchStats(
   );
 }
 
-async function fetchPlatformFacets(params: DiscoverParams): Promise<Record<DiscoverPlatform, number>> {
+async function fetchPlatformFacets(
+  workspaceId: string,
+  params: DiscoverParams,
+  tagFilter?: DiscoverTagFilter | null,
+): Promise<Record<DiscoverPlatform, number>> {
   const bag = new ParamBag();
   const conditions = ["p.kind <> 'repost'"];
   if (!params.includeReplies) conditions.push("p.kind <> 'reply'");
   conditions.push("COALESCE(a.exclude_from_feed, false) = false");
   const format = formatCondition(params.format);
   if (format) conditions.push(format);
+  const tagCondition = tagFilterCondition(bag, workspaceId, tagFilter);
+  if (tagCondition) conditions.push(tagCondition);
 
   const result = await pool.query<FacetRow>(
     `SELECT p.platform, count(*)::int AS n
@@ -403,6 +506,7 @@ async function fetchPlatformFacets(params: DiscoverParams): Promise<Record<Disco
     linkedin: 0,
     instagram: 0,
     youtube: 0,
+    substack: 0,
   };
   for (const row of result.rows) {
     if ((ALL_PLATFORMS as readonly string[]).includes(row.platform)) {
@@ -417,9 +521,10 @@ async function fetchFilteredPosts(
   params: DiscoverParams,
   rules: OutlierRules,
   asOf: Date,
+  tagFilter?: DiscoverTagFilter | null,
 ): Promise<{ rows: PostRow[] }> {
   const bag = new ParamBag();
-  const conditions = buildFilterConditions(bag, workspaceId, params, rules, asOf);
+  const conditions = buildFilterConditions(bag, workspaceId, params, rules, asOf, tagFilter);
   const limit = bag.add(params.limit + 1);
   const result = await pool.query<PostRow>(
     `SELECT ${POST_COLUMNS}, count(*) OVER() AS total_matches
@@ -441,7 +546,8 @@ async function fetchPostDetail(postId: string): Promise<DetailRow | null> {
       b.non_null_samples,
       b.window_days,
       b.method_version,
-      b.metric AS baseline_metric
+      b.metric AS baseline_metric,
+      p.raw->>'readerText' AS reader_text
      ${DETAIL_FROM}
      WHERE p.id = $1
      LIMIT 1`,
@@ -463,21 +569,53 @@ export async function getDiscoverPageData(
   const params = parseDiscoverParams(searchParams);
   const rules: OutlierRules = resolveOutlierRules(settings?.outlierRules ?? DEFAULT_RULES);
   const asOf = opts?.asOf ?? new Date();
+  const allTags = await listTags(workspaceId);
+  const resolvedTokens = resolveTagTokens(allTags, params.tags);
+  const tagFilter: DiscoverTagFilter | null =
+    params.tags.length > 0
+      ? {
+          ids: resolvedTokens.ids,
+          missing: resolvedTokens.missing.length > 0,
+          mode: params.tagMode,
+        }
+      : null;
 
-  const [savedPostIds, stats, platformFacets, filtered, detailRow] = await Promise.all([
-    fetchSavedPostIds(workspaceId),
-    fetchStats(params, rules, asOf),
-    fetchPlatformFacets(params),
-    fetchFilteredPosts(workspaceId, params, rules, asOf),
+  const [savedRows, stats, platformFacets, filtered, detailRow] = await Promise.all([
+    fetchSavedPostRows(workspaceId),
+    fetchStats(workspaceId, params, rules, asOf, tagFilter),
+    fetchPlatformFacets(workspaceId, params, tagFilter),
+    fetchFilteredPosts(workspaceId, params, rules, asOf, tagFilter),
     params.post ? fetchPostDetail(params.post) : Promise.resolve(null),
   ]);
 
+  const savedPostIds = savedRows.map((row) => row.postId);
+  const savedNoteMap = new Map(savedRows.map((row) => [row.postId, row.userNote]));
   const savedSet = new Set(savedPostIds);
   const rawRows = filtered.rows;
   const hasMore = rawRows.length > params.limit;
   const pageRows = hasMore ? rawRows.slice(0, params.limit) : rawRows;
   const total = rawRows.length > 0 ? Number(rawRows[0].total_matches ?? rawRows.length) : 0;
-  const posts = pageRows.map((row) => mapPostRow(row, savedSet));
+  const postIds = pageRows.map((row) => row.id);
+  if (detailRow && !postIds.includes(detailRow.id)) postIds.push(detailRow.id);
+  const creatorIds = pageRows
+    .map((row) => row.creator_id)
+    .concat(detailRow?.creator_id ? [detailRow.creator_id] : [])
+    .filter((id): id is string => Boolean(id));
+  const [postTagsMap, creatorTagsMap] = await Promise.all([
+    loadTagsForPosts(workspaceId, postIds),
+    loadTagsForCreators(workspaceId, creatorIds),
+  ]);
+  const attachTags = <T extends DiscoverPostView>(post: T): T => ({
+    ...post,
+    userNote: savedNoteMap.get(post.id) ?? null,
+    tags: postTagsMap.get(post.id) ?? [],
+    creator: {
+      ...post.creator,
+      tags: post.creator.id ? creatorTagsMap.get(post.creator.id) ?? [] : [],
+    },
+  });
+  const posts = pageRows.map((row) => attachTags(mapPostRow(row, savedSet)));
+  const mappedDetail = detailRow ? attachTags(mapDetailRow(detailRow, savedSet)) : null;
 
   const snapshotRaw = stats.snapshot_at;
   const snapshotISO =
@@ -514,8 +652,9 @@ export async function getDiscoverPageData(
     hasMore,
     counts,
     savedPostIds,
-    detail: detailRow ? mapDetailRow(detailRow, savedSet) : null,
+    detail: mappedDetail,
     meta,
+    tags: allTags,
   };
 }
 

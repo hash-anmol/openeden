@@ -20,6 +20,15 @@ const tsvector = customType<{ data: string; driverData: string }>({
   },
 });
 
+export type PostMediaKind = "video" | "short" | "image" | "carousel" | "text";
+export type TranscriptSource = "youtube_captions" | "yt_dlp" | "apify";
+
+export interface TranscriptSegment {
+  startMs: number;
+  durationMs: number;
+  text: string;
+}
+
 export const posts = pgTable(
   "posts",
   {
@@ -37,6 +46,10 @@ export const posts = pgTable(
     creatorName: text("creator_name"),
     text: text("text").notNull().default(""),
     language: text("language"),
+    title: text("title"),
+    thumbnailUrl: text("thumbnail_url"),
+    durationSeconds: integer("duration_seconds"),
+    mediaKind: text("media_kind").$type<PostMediaKind>(),
     media: jsonb("media").$type<unknown>(),
     postedAt: timestamp("posted_at", { withTimezone: true }).notNull(),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
@@ -65,6 +78,19 @@ export const posts = pgTable(
     index("posts_search_gin_idx").using("gin", t.search),
   ],
 );
+
+export const postTranscripts = pgTable("post_transcripts", {
+  postId: text("post_id")
+    .primaryKey()
+    .references(() => posts.id, { onDelete: "cascade" }),
+  source: text("source").$type<TranscriptSource>().notNull(),
+  language: text("language").notNull().default("en"),
+  fullText: text("full_text").notNull().default(""),
+  segments: jsonb("segments").$type<TranscriptSegment[]>().notNull().default([]),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  costUsd: numeric("cost_usd", { precision: 10, scale: 6 }).notNull().default("0"),
+  error: text("error"),
+});
 
 export const postMetrics = pgTable(
   "post_metrics",
@@ -141,6 +167,14 @@ export const postsRelations = relations(posts, ({ one, many }) => ({
   }),
   metrics: many(postMetrics),
   scores: many(postScores),
+  transcript: one(postTranscripts, {
+    fields: [posts.id],
+    references: [postTranscripts.postId],
+  }),
+}));
+
+export const postTranscriptsRelations = relations(postTranscripts, ({ one }) => ({
+  post: one(posts, { fields: [postTranscripts.postId], references: [posts.id] }),
 }));
 
 export const postMetricsRelations = relations(postMetrics, ({ one }) => ({

@@ -14,6 +14,7 @@ export function creatorErrorResponse(error: unknown): NextResponse {
               profileHref: `/creators/${encodeURIComponent(error.existingHandle)}`,
             }
           : {}),
+        ...(error.details ?? {}),
       },
       { status: error.status },
     );

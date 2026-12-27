@@ -1,4 +1,6 @@
-export type Platform = "x" | "linkedin" | "instagram" | "youtube";
+import { isYouTubeShort } from "@/lib/youtube/video";
+
+export type Platform = "x" | "linkedin" | "instagram" | "youtube" | "substack";
 
 export interface OutlierRules {
   breakoutX: number;
@@ -102,8 +104,32 @@ export function primaryMetric(post: MetricInput): { metric: string; value: numbe
     if (post.views !== null && post.views !== undefined) return { metric: "views", value: post.views };
     return { metric: "views", value: null };
   }
+  if (platform === "substack") {
+    return { metric: "views", value: null };
+  }
   return { metric: "views", value: post.views ?? post.likes ?? null };
 }
+
+export function baselineMetricLabel(
+  post: Pick<MetricInput, "platform" | "kind" | "media">,
+): string {
+  const platform = (post.platform || "").toLowerCase();
+  if (platform === "linkedin") return "likes + comments";
+  if (platform === "instagram") {
+    const mediaRecord =
+      typeof post.media === "object" && post.media !== null
+        ? (post.media as Record<string, unknown>)
+        : null;
+    const mediaType = mediaRecord?.type;
+    const variant = mediaRecord?.variant;
+    const isReel = post.kind === "reel" || mediaType === "video" || variant === "reel";
+    return isReel ? "views" : "likes";
+  }
+  return "views";
+}
+
+export const outlierMetricLabel = baselineMetricLabel;
+export const metricLabelForPost = baselineMetricLabel;
 
 export function selectBaselinePosts(
   posts: BaselinePost[],
@@ -157,6 +183,34 @@ export function percentRank(sortedAsc: number[], value: number): number {
     else hi = mid;
   }
   return lo / (sortedAsc.length - 1);
+}
+
+/**
+ * Baseline cohort key for a post. YouTube long-form videos and Shorts are
+ * scored against separate creator medians so one format can never distort
+ * the other's outlier multiple. Other platforms keep their existing kind
+ * grouping; reposts are excluded by callers.
+ */
+export function baselineKindForPost(
+  post: MetricInput & {
+    mediaKind?: string | null;
+    url?: string | null;
+    title?: string | null;
+  },
+): string {
+  const platform = (post.platform ?? "").trim().toLowerCase();
+  if (platform === "youtube") {
+    return isYouTubeShort({
+      kind: post.kind,
+      mediaKind: post.mediaKind,
+      url: post.url,
+      title: post.title,
+    })
+      ? "reel"
+      : "video";
+  }
+  const kind = (post.kind ?? "").trim().toLowerCase();
+  return kind || "post";
 }
 
 export function computeMultiple(value: number | null, baseline: BaselineResult): number | null {

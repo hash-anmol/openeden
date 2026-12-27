@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   creatorIdentityKey,
   creatorProfileUrl,
+  detectPlatformFromInput,
   extractCreatorHandle,
+  looksLikeProfileUrl,
   normalizeCreatorHandle,
   normalizePlatform,
 } from "@/lib/creators/handle";
+import { platformDisplayName } from "@/lib/adapters/registry";
 import {
   computeDirectoryStats,
   filterAndSortDirectoryCreators,
@@ -47,6 +50,84 @@ describe("normalizePlatform", () => {
     expect(normalizePlatform("")).toBeNull();
     expect(normalizePlatform(null)).toBeNull();
     expect(normalizePlatform(42)).toBeNull();
+  });
+});
+
+describe("detectPlatformFromInput", () => {
+  it("detects supported platforms from full and bare URLs", () => {
+    const cases: Array<[string, string | null]> = [
+      ["https://x.com/Alice_GTM", "x"],
+      ["x.com/Alice_GTM", "x"],
+      ["https://twitter.com/Alice_GTM/status/123", "x"],
+      ["https://mobile.twitter.com/Alice_GTM", "x"],
+      ["mobile.twitter.com/Alice_GTM", "x"],
+      ["https://mobile.x.com/Alice_GTM", "x"],
+      ["www.twitter.com/Alice_GTM", "x"],
+      ["https://www.linkedin.com/in/maya-chen-gtm/", "linkedin"],
+      ["linkedin.com/company/Acme-Co", "linkedin"],
+      ["https://www.instagram.com/Lena.Codes/?hl=en", "instagram"],
+      ["instagram.com/lena.codes", "instagram"],
+      ["https://www.youtube.com/@SystemsWithSam", "youtube"],
+      ["youtube.com/channel/UC123abc", "youtube"],
+      ["https://m.youtube.com/@SystemsWithSam", "youtube"],
+      ["https://studio.youtube.com/channel/UC123abc", "youtube"],
+      ["https://youtu.be/dQw4w9WgXcQ", "youtube"],
+      ["youtu.be/dQw4w9WgXcQ", "youtube"],
+      ["HTTPS://WWW.YOUTUBE.COM/@SystemsWithSam", "youtube"],
+    ];
+    for (const [input, expected] of cases) {
+      expect(detectPlatformFromInput(input), input).toBe(expected);
+    }
+  });
+
+  it("returns null for handles and unsupported or malformed inputs", () => {
+    for (const input of [
+      "",
+      "   ",
+      "SystemsWithSam",
+      "@SystemsWithSam",
+      "https://example.com/alice",
+      "x.com.evil.com/alice",
+      "notyoutube.com/@alice",
+      "ftp://x.com/alice",
+      "http://",
+    ]) {
+      expect(detectPlatformFromInput(input), input).toBeNull();
+    }
+  });
+});
+
+describe("looksLikeProfileUrl", () => {
+  it("recognizes profile URLs including youtu.be and platform subdomains", () => {
+    for (const input of [
+      "https://x.com/Alice_GTM",
+      "x.com/Alice_GTM",
+      "mobile.twitter.com/Alice_GTM",
+      "www.linkedin.com/company/Acme-Co",
+      "instagram.com/Lena.Codes",
+      "youtube.com/@SystemsWithSam",
+      "m.youtube.com/@SystemsWithSam",
+      "studio.youtube.com/channel/UC123abc",
+      "https://youtu.be/dQw4w9WgXcQ",
+      "youtu.be/dQw4w9WgXcQ",
+      "https://example.com/alice",
+    ]) {
+      expect(looksLikeProfileUrl(input), input).toBe(true);
+    }
+  });
+
+  it("rejects bare handles and lookalike hosts", () => {
+    for (const input of [
+      "",
+      "   ",
+      "@alice",
+      "alice",
+      "x.com.evil.com/alice",
+      "notyoutube.com/@alice",
+      "mailto:alice@example.com",
+    ]) {
+      expect(looksLikeProfileUrl(input), input).toBe(false);
+    }
   });
 });
 
@@ -128,11 +209,59 @@ describe("normalizeCreatorHandle — other platforms", () => {
     expect(videos.ok && videos.handle).toBe("systemswithsam");
     const channel = normalizeCreatorHandle("youtube", "https://www.youtube.com/channel/UC123abc");
     expect(channel.ok && channel.handle).toBe("uc123abc");
+    const studio = normalizeCreatorHandle(
+      "youtube",
+      "https://studio.youtube.com/channel/UCAbCdEf123/videos",
+    );
+    expect(studio.ok && studio.handle).toBe("ucabcdef123");
+    const mobile = normalizeCreatorHandle("youtube", "https://m.youtube.com/@SystemsWithSam");
+    expect(mobile.ok && mobile.handle).toBe("systemswithsam");
+    const custom = normalizeCreatorHandle("youtube", "https://www.youtube.com/c/SystemsWithSam");
+    expect(custom.ok && custom.handle).toBe("systemswithsam");
     const bare = normalizeCreatorHandle("youtube", "@Systems-With.Sam");
     expect(bare.ok && bare.handle).toBe("systems-with.sam");
     if (at.ok) expect(at.profileUrl).toBe("https://www.youtube.com/@systemswithsam");
-    expect(normalizeCreatorHandle("youtube", "https://youtu.be/abc123").ok).toBe(false);
-    expect(normalizeCreatorHandle("youtube", "https://www.youtube.com/watch?v=abc").ok).toBe(false);
+    for (const videoLink of [
+      "https://youtu.be/abc123",
+      "youtu.be/abc123?si=xyz",
+      "https://www.youtube.com/watch?v=abc",
+      "https://www.youtube.com/shorts/abc123",
+    ]) {
+      const result = normalizeCreatorHandle("youtube", videoLink);
+      expect(result.ok, videoLink).toBe(false);
+      if (!result.ok) expect(result.error).toMatch(/video link/i);
+    }
+  });
+
+  it("parses LinkedIn company and showcase URLs with normalized keys", () => {
+    const company = normalizeCreatorHandle(
+      "linkedin",
+      "https://www.linkedin.com/company/Acme-Co/about/",
+    );
+    expect(company.ok && company.handle).toBe("acme-co");
+    const showcase = normalizeCreatorHandle("linkedin", "linkedin.com/showcase/GTM-Radars/");
+    expect(showcase.ok && showcase.handle).toBe("gtm-radars");
+  });
+
+  it("normalizes case consistently and keeps identity keys unique per platform", () => {
+    const upper = normalizeCreatorHandle("youtube", "https://www.youtube.com/@SystemsWithSam");
+    const lower = normalizeCreatorHandle("youtube", "https://www.youtube.com/@systemswithsam");
+    expect(upper.ok && upper.handle).toBe("systemswithsam");
+    expect(lower.ok && lower.handle).toBe("systemswithsam");
+    if (upper.ok && lower.ok) {
+      expect(upper.handleKey).toBe(lower.handleKey);
+      expect(upper.profileUrl).toBe(lower.profileUrl);
+    }
+    expect(creatorIdentityKey("youtube", "@SystemsWithSam")).toBe(
+      creatorIdentityKey("youtube", "systemswithsam"),
+    );
+    expect(creatorIdentityKey("x", "@Alice_GTM")).toBe(creatorIdentityKey("x", "alice_gtm"));
+    expect(creatorIdentityKey("x", "alice_gtm")).not.toBe(
+      creatorIdentityKey("youtube", "alice_gtm"),
+    );
+    expect(creatorProfileUrl("youtube", "SystemsWithSam")).toBe(
+      "https://www.youtube.com/@SystemsWithSam",
+    );
   });
 
   it("extractCreatorHandle returns null on invalid input", () => {
@@ -317,6 +446,24 @@ describe("directory helpers", () => {
     expect(stats.scrapedCreators).toBe(3);
     expect(stats.allX).toBe(true);
     expect(mergeCreatorTypes(["Founder"], rows)).toEqual(["Founder", "GTM Engineer"]);
+  });
+});
+
+describe("platformDisplayName", () => {
+  it("returns the correct label for every supported platform", () => {
+    expect(platformDisplayName("x")).toBe("X (Twitter)");
+    expect(platformDisplayName("linkedin")).toBe("LinkedIn");
+    expect(platformDisplayName("instagram")).toBe("Instagram");
+    expect(platformDisplayName("youtube")).toBe("YouTube");
+  });
+
+  it("normalizes casing and falls back gracefully for unknown platforms", () => {
+    expect(platformDisplayName(" X ")).toBe("X (Twitter)");
+    expect(platformDisplayName("LINKEDIN")).toBe("LinkedIn");
+    expect(platformDisplayName("tiktok")).toBe("Tiktok");
+    expect(platformDisplayName("Threads")).toBe("Threads");
+    expect(platformDisplayName("")).toBe("Unknown");
+    expect(platformDisplayName("   ")).toBe("Unknown");
   });
 });
 

@@ -28,15 +28,15 @@ function xConfig(i: number, overrides: Partial<PlanConfigInput> = {}): PlanConfi
 }
 
 describe("run plan", () => {
-  it("builds a 19-creator X plan with the prototype-like $0.03 reserve", () => {
+  it("builds a 19-creator X plan using actual backfill caps for its reserve", () => {
     const configs = Array.from({ length: 19 }, (_, i) => xConfig(i));
     const plan = buildRunPlan({ configs, overrides: {} });
     expect(plan.creatorsCount).toBe(19);
     expect(plan.platforms).toHaveLength(1);
     expect(plan.platforms[0].platform).toBe("x");
     expect(plan.platforms[0].actor).toBe(PLATFORMS.x.actor);
-    expect(plan.reserveUsd).toBe(0.03);
-    expect(plan.excludedPlatforms).toEqual(["linkedin", "instagram", "youtube"]);
+    expect(plan.reserveUsd).toBe(0.59);
+    expect(plan.excludedPlatforms).toEqual(["linkedin", "instagram", "youtube", "substack"]);
   });
 
   it("respects actor overrides and excludes disabled platforms from runs", () => {
@@ -72,11 +72,12 @@ describe("run plan", () => {
     expect(plan.platforms).toHaveLength(0);
   });
 
-  it("estimates reserves per platform", () => {
-    expect(estimatePlatformReserveUsd("x", 19)).toBe(0.03);
-    expect(estimatePlatformReserveUsd("linkedin", 19)).toBe(0.09);
+  it("estimates reserves per platform from actual caps plus start fee", () => {
+    expect(estimatePlatformReserveUsd("x", 19)).toBe(0.59);
+    expect(estimatePlatformReserveUsd("linkedin", 19)).toBe(1.15);
     expect(estimatePlatformReserveUsd("x", 0)).toBe(0);
-    expect(estimatePlatformReserveUsd("youtube", 2)).toBe(0.02);
+    expect(estimatePlatformReserveUsd("youtube", 2)).toBe(0.11);
+    expect(estimatePlatformReserveUsd("x", 19, 50)).toBe(0.31);
   });
 });
 
@@ -93,7 +94,7 @@ describe("formatDurationMs", () => {
 describe("demo dataset fixtures", () => {
   const now = new Date("2026-12-24T00:00:00Z");
 
-  it("is deterministic per run and normalizes through all four adapters", () => {
+  it("is deterministic per run and normalizes through all adapters", () => {
     for (const platform of PLATFORM_ORDER) {
       const target = {
         configId: `tc-${platform}`,

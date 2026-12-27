@@ -174,6 +174,14 @@ export function RunDrawer({
             <span>
               Status <b>{run.status}</b>
             </span>
+            <span>
+              Account{" "}
+              <b>
+                {run.accountLabel
+                  ? `${run.accountLabel}${run.accountLast4 ? ` ••••${run.accountLast4}` : ""}`
+                  : "—"}
+              </b>
+            </span>
           </div>
           {running ? (
             <div className="rd-progress">

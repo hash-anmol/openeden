@@ -5,8 +5,9 @@ import { auth } from "@/server/auth/config";
 import { db } from "@/lib/db";
 import { instanceSettings, workspaceMembers, workspaceSettings, workspaces } from "@/db/schema";
 
-export async function getAuthSession() {
-  return auth.api.getSession({ headers: await headers() });
+export async function getAuthSession(requestHeaders?: Headers) {
+  const resolvedHeaders = requestHeaders ?? (await headers());
+  return auth.api.getSession({ headers: resolvedHeaders });
 }
 
 export interface ActiveContext {
@@ -21,8 +22,10 @@ export interface ActiveContext {
   instance: typeof instanceSettings.$inferSelect;
 }
 
-export async function getActiveContext(): Promise<ActiveContext | null> {
-  const session = await getAuthSession();
+export async function getActiveContextForHeaders(
+  requestHeaders: Headers,
+): Promise<ActiveContext | null> {
+  const session = await getAuthSession(requestHeaders);
   if (!session?.user) return null;
 
   const [instance] = await db.select().from(instanceSettings).limit(1);
@@ -32,10 +35,7 @@ export async function getActiveContext(): Promise<ActiveContext | null> {
     .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
     .where(eq(workspaceMembers.userId, session.user.id))
     .limit(1);
-  const workspace = membership[0]?.workspace ??
-    (instance?.defaultWorkspaceId
-      ? (await db.select().from(workspaces).where(eq(workspaces.id, instance.defaultWorkspaceId)).limit(1))[0]
-      : undefined);
+  const workspace = membership[0]?.workspace;
   if (!workspace) return null;
 
   const [settings] = await db
@@ -70,6 +70,10 @@ export async function getActiveContext(): Promise<ActiveContext | null> {
       updatedAt: new Date(),
     },
   };
+}
+
+export async function getActiveContext(): Promise<ActiveContext | null> {
+  return getActiveContextForHeaders(await headers());
 }
 
 export async function requireActiveContext(): Promise<ActiveContext> {

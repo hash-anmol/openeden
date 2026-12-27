@@ -1,4 +1,5 @@
 import type { NormalizedMedia, NormalizedMediaItem, NormalizedMetrics } from "./types";
+import { parseSubstackInput } from "@/lib/substack/url";
 
 export type UnknownRecord = Record<string, unknown>;
 
@@ -195,7 +196,9 @@ export function handleFromTarget(target: string, platform: string): string {
     const url = new URL(raw);
     const segments = url.pathname.split("/").filter(Boolean);
     if (platform === "linkedin") {
-      const idx = segments.findIndex((s) => s === "in" || s === "company" || s === "school");
+      const idx = segments.findIndex(
+        (s) => s === "in" || s === "company" || s === "school" || s === "showcase",
+      );
       if (idx >= 0 && segments[idx + 1]) return cleanHandle(segments[idx + 1]);
       return "";
     }
@@ -225,6 +228,10 @@ export function handleFromTarget(target: string, platform: string): string {
         return cleanHandle(first);
       }
       return "";
+    }
+    if (platform === "substack") {
+      const parsed = parseSubstackInput(raw);
+      return parsed.ok ? cleanHandle(parsed.target.handle) : "";
     }
     return cleanHandle(segments[segments.length - 1] ?? "");
   } catch {
@@ -436,7 +443,11 @@ export function collectMedia(
 
 export function buildPostMedia(
   items: NormalizedMediaItem[],
-  opts?: { type?: NormalizedMedia["type"] },
+  opts?: {
+    type?: NormalizedMedia["type"];
+    variant?: NormalizedMedia["variant"];
+    pageCount?: number;
+  },
 ): NormalizedMedia | null {
   if (!items.length) return null;
   const hasVideo = items.some((m) => m.type === "video");
@@ -462,6 +473,10 @@ export function buildPostMedia(
     url: url ?? null,
     thumbnailUrl: type === "video" ? (primary.thumbnailUrl ?? src) : null,
     items,
+    ...(opts?.variant ? { variant: opts.variant } : {}),
+    ...(typeof opts?.pageCount === "number" && Number.isFinite(opts.pageCount) && opts.pageCount > 0
+      ? { pageCount: Math.max(1, Math.floor(opts.pageCount)) }
+      : {}),
   };
 }
 
@@ -563,5 +578,8 @@ export function profileUrlFor(platform: string, handle: string): string {
   if (platform === "linkedin") return `https://www.linkedin.com/in/${h}`;
   if (platform === "instagram") return `https://www.instagram.com/${h}/`;
   if (platform === "youtube") return `https://www.youtube.com/@${h}`;
+  if (platform === "substack") {
+    return h.includes(".") ? `https://${h}` : `https://${h}.substack.com`;
+  }
   return h;
 }

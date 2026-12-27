@@ -1,12 +1,13 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Toast } from "@/components/ui";
 import { PLATFORMS } from "@/lib/adapters/registry";
 import { creatorProfileUrl } from "@/lib/creators/handle";
+import { readMetadataState } from "@/lib/creators/metadata-state";
+import { getCreatorTrackingStatus } from "@/lib/creators/status";
 import {
   fmtDate,
   fmtDateTime,
@@ -17,7 +18,6 @@ import {
   percentileTone,
   ratioTone,
   relTime,
-  typeTagClass,
 } from "@/lib/creators/format";
 import {
   trackingDraftFrom,
@@ -32,11 +32,18 @@ import type {
   ProfilePost,
 } from "@/lib/creators/types";
 import { topPercentileLabel } from "@/lib/scoring";
+import { CreatorTagEditor } from "@/components/tags/CreatorTagEditor";
+import { TagChip } from "@/components/tags/TagPicker";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { creatorAgentContext } from "@/lib/agents/context";
 import { AddToListModal } from "./AddToListModal";
 import { ConfigureDrawer } from "./ConfigureDrawer";
+import { SafeImage } from "@/components/discover/SafeImage";
 import { CreatorAvatar } from "./CreatorAvatar";
 import { BrandIcon, CreatorIcon, VerifiedBadge } from "./icons";
 import { TrackingFields } from "./TrackingFields";
+import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
+import { useMasonryColumns } from "@/components/explore/useMasonryColumns";
 
 type ActiveTab = "top" | "all" | "lists" | "settings";
 type TopSort = "outlier" | "views" | "likes" | "newest";
@@ -60,18 +67,23 @@ function pickTrackingState(value: unknown): Partial<TrackingStateLike> {
   if (typeof v.includeReposts === "boolean") out.includeReposts = v.includeReposts;
   if (typeof v.excludeFromFeed === "boolean") out.excludeFromFeed = v.excludeFromFeed;
   if (typeof v.baseline === "string") out.baseline = v.baseline;
+  if (typeof v.pinActive === "boolean") out.pinActive = v.pinActive;
   return out;
 }
 
-function distributeColumns(posts: ProfilePost[]): ProfilePost[][] {
-  const cols: ProfilePost[][] = [[], [], [], []];
-  const heights = [0, 0, 0, 0];
+function distributeColumns(posts: ProfilePost[], columnCount = 4): ProfilePost[][] {
+  const count = Math.max(1, Math.floor(columnCount));
+  const cols: ProfilePost[][] = Array.from({ length: count }, () => []);
+  const heights = Array.from({ length: count }, () => 0);
   for (const post of posts) {
-    const hasMedia = Boolean(mediaItem(post.media));
-    const lines = Math.min(hasMedia ? 5 : 8, Math.ceil((post.text || "").length / 38));
-    const height = 118 + lines * 21 + (hasMedia ? 250 : 0);
+    const isYouTubePost = Boolean(post.thumbnailUrl || post.title);
+    const hasMedia = isYouTubePost || Boolean(mediaItem(post.media));
+    const sourceText = isYouTubePost ? (post.title || post.text || "") : (post.text || "");
+    const lines = Math.min(isYouTubePost ? 2 : hasMedia ? 5 : 8, Math.ceil(sourceText.length / 38));
+    const mediaHeight = isYouTubePost ? 310 : hasMedia ? 250 : 0;
+    const height = 118 + lines * 21 + mediaHeight;
     let best = 0;
-    for (let i = 1; i < 4; i++) {
+    for (let i = 1; i < count; i++) {
       if (heights[i] < heights[best]) best = i;
     }
     cols[best].push(post);
@@ -85,12 +97,33 @@ function ProfilePostCard({
   creator,
   account,
   asOf,
+  platform,
 }: {
   post: ProfilePost;
   creator: ProfileCreator;
   account: ProfileAccount;
   asOf: string | null;
+  platform: string;
 }) {
+  if ((post.platform ?? platform) === "youtube") {
+    return (
+      <YouTubeVideoCard
+        post={post}
+        creator={{
+          name: creator.name,
+          handle: creator.handle,
+          avatarUrl: creator.avatarUrl,
+          verified: account.verified,
+          type: creator.type,
+        }}
+        asOfISO={asOf ?? new Date().toISOString()}
+        postHref={`/discover?post=${encodeURIComponent(post.id)}`}
+        showSave={false}
+        showCreatorLinks={false}
+        showPlatform={false}
+      />
+    );
+  }
   const media = mediaItem(post.media);
   const pct = topPercentileLabel(post.percentile);
   const showRatio = post.multiple !== null && post.multiple >= 1.5;
@@ -115,9 +148,16 @@ function ProfilePostCard({
           </div>
         </div>
         <div className="post-text">{post.text}</div>
+        {(post.tags ?? []).length > 0 ? (
+          <div className="post-tag-row">
+            {(post.tags ?? []).map((tag) => (
+              <TagChip key={tag.id} tag={tag} readOnly />
+            ))}
+          </div>
+        ) : null}
         {media ? (
           <div className="post-media">
-            <img src={media.src} alt="" loading="lazy" />
+            <SafeImage src={media.src} alt="" loading="lazy" />
             {media.type === "video" ? (
               <>
                 <div className="media-pill">Video</div>
@@ -133,12 +173,15 @@ function ProfilePostCard({
         <div className="post-foot">
           <span className="metric">
             <CreatorIcon name="heart" size={15} /> {fmtNum(post.likes)}
+            <span className="metric-label">likes</span>
           </span>
           <span className="metric">
             <CreatorIcon name="reply" size={15} /> {fmtNum(post.replies)}
+            <span className="metric-label">comments</span>
           </span>
           <span className="metric">
             <CreatorIcon name="eye" size={15} /> {fmtNum(post.views)}
+            <span className="metric-label">views</span>
           </span>
           <span className="badges">
             {showRatio ? (
@@ -164,9 +207,11 @@ export function CreatorProfile({
   initialToast?: string | null;
 }) {
   const router = useRouter();
-  const { creator, stats, posts, asOf } = profile;
+  const { stats, posts, asOf } = profile;
+  const [creator, setCreator] = useState<ProfileCreator>(profile.creator);
   const [account, setAccount] = useState(profile.account);
   const [lists, setLists] = useState(profile.lists);
+  useEffect(() => setCreator(profile.creator), [profile.creator]);
   useEffect(() => setAccount(profile.account), [profile.account]);
   useEffect(() => setLists(profile.lists), [profile.lists]);
 
@@ -182,6 +227,8 @@ export function CreatorProfile({
   const [addToListOpen, setAddToListOpen] = useState(false);
   const [busyListId, setBusyListId] = useState<string | null>(null);
   const [busyToggle, setBusyToggle] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -240,7 +287,11 @@ export function CreatorProfile({
   }, [topLevelPosts, topSort]);
 
   const visibleTopPosts = useMemo(() => sortedTopPosts.slice(0, 18), [sortedTopPosts]);
-  const masonryColumns = useMemo(() => distributeColumns(visibleTopPosts), [visibleTopPosts]);
+  const masonryColumnCount = useMasonryColumns();
+  const masonryColumns = useMemo(
+    () => distributeColumns(visibleTopPosts, masonryColumnCount),
+    [visibleTopPosts, masonryColumnCount],
+  );
 
   const sortedAllPosts = useMemo(() => {
     const sign = allSortDir === "asc" ? 1 : -1;
@@ -327,6 +378,146 @@ export function CreatorProfile({
     }
   }
 
+  async function syncNow() {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/sync`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        creator?: Record<string, unknown>;
+        account?: Record<string, unknown>;
+        metadata?: { checkedAt?: string };
+      };
+      if (!res.ok) {
+        const message =
+          typeof data.error === "string" && data.error.trim()
+            ? data.error.trim()
+            : `Profile sync failed (${res.status}).`;
+        if (data.account) {
+          const rawAccount = data.account;
+          const metadata = readMetadataState(rawAccount.raw, "youtube");
+          setAccount((prev) => ({
+            ...prev,
+            verified:
+              typeof rawAccount.verified === "boolean" ? rawAccount.verified : prev.verified,
+            followers:
+              typeof rawAccount.followers === "number" ? rawAccount.followers : prev.followers,
+            metadataStatus: "pending",
+            metadataPending: true,
+            metadataError: metadata.error ?? message,
+            metadataCheckedAt: metadata.checkedAt,
+          }));
+        } else {
+          setAccount((prev) => ({
+            ...prev,
+            metadataStatus: "pending",
+            metadataPending: true,
+            metadataError: message,
+          }));
+        }
+        setToast(message);
+        router.refresh();
+        return;
+      }
+      if (data.creator) {
+        const nextCreator = data.creator;
+        setCreator((prev) => ({
+          ...prev,
+          name:
+            typeof nextCreator.name === "string" && nextCreator.name.trim()
+              ? nextCreator.name.trim()
+              : prev.name,
+          handle:
+            typeof nextCreator.handle === "string" && nextCreator.handle.trim()
+              ? nextCreator.handle.trim()
+              : prev.handle,
+          bio: typeof nextCreator.bio === "string" ? nextCreator.bio : prev.bio,
+          avatarUrl:
+            typeof nextCreator.avatarUrl === "string" && nextCreator.avatarUrl.trim()
+              ? nextCreator.avatarUrl.trim()
+              : prev.avatarUrl,
+        }));
+      }
+      if (data.account) {
+        const rawAccount = data.account;
+        const metadata = readMetadataState(rawAccount.raw, "youtube");
+        setAccount((prev) => ({
+          ...prev,
+          handle:
+            typeof rawAccount.handle === "string" && rawAccount.handle.trim()
+              ? rawAccount.handle.trim()
+              : prev.handle,
+          profileUrl:
+            typeof rawAccount.profileUrl === "string" ? rawAccount.profileUrl : prev.profileUrl,
+          followers:
+            typeof rawAccount.followers === "number" ? rawAccount.followers : prev.followers,
+          verified:
+            typeof rawAccount.verified === "boolean" ? rawAccount.verified : prev.verified,
+          lastScrapedAt:
+            typeof rawAccount.lastScrapedAt === "string"
+              ? rawAccount.lastScrapedAt
+              : rawAccount.lastScrapedAt === null
+                ? null
+                : prev.lastScrapedAt,
+          metadataStatus: metadata.status,
+          metadataPending: metadata.pending,
+          metadataError: metadata.error,
+          metadataCheckedAt:
+            metadata.checkedAt ??
+            (typeof data.metadata?.checkedAt === "string" ? data.metadata.checkedAt : null),
+        }));
+      }
+      setToast(`Profile synced for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message ? error.message : "Could not sync profile.";
+      setAccount((prev) => ({
+        ...prev,
+        metadataStatus: "pending",
+        metadataPending: true,
+        metadataError: message,
+      }));
+      setToast(message);
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  async function retryDeadLetter() {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      const res = await fetch(`/api/creators/${encodeURIComponent(creator.handle)}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        nextRunAt?: string | null;
+      };
+      if (!res.ok) throw new Error(data.error ?? "Could not retry dead-lettered creator.");
+      setAccount((prev) => ({
+        ...prev,
+        lastError: null,
+        lastErrorKind: null,
+        deadLetterAt: null,
+        retryCount: 0,
+        nextRunAt: data.nextRunAt ?? prev.nextRunAt ?? null,
+      }));
+      setToast(`Retry scheduled for @${creator.handle}`);
+      router.refresh();
+    } catch (error) {
+      setToast(error instanceof Error && error.message ? error.message : "Could not retry.");
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   async function saveSettings() {
     if (settingsSaving) return;
     setSettingsSaving(true);
@@ -340,9 +531,14 @@ export function CreatorProfile({
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         account?: unknown;
+        trackingConfig?: { pinActive?: boolean };
       };
       if (!res.ok) throw new Error(data.error ?? "Could not save tracking settings.");
-      const merged: ProfileAccount = { ...account, ...pickTrackingState(data.account) };
+      const accountPatch = pickTrackingState(data.account);
+      if (typeof data.trackingConfig?.pinActive === "boolean") {
+        accountPatch.pinActive = data.trackingConfig.pinActive;
+      }
+      const merged: ProfileAccount = { ...account, ...accountPatch };
       setAccount(merged);
       setDraft(trackingDraftFrom(merged));
       setToast(`Tracking settings saved for @${creator.handle}`);
@@ -437,7 +633,12 @@ export function CreatorProfile({
               <span>Median {fmtInt(account.medianViews)} views</span>
             </span>
           </div>
-          <div className="masonry" id="profile-posts-masonry">
+          <div
+            className="masonry"
+            id="profile-posts-masonry"
+            data-columns={masonryColumnCount}
+            style={{ gridTemplateColumns: `repeat(${masonryColumnCount}, minmax(0, 1fr))` }}
+          >
             {masonryColumns.map((column, index) => (
               <div className="m-col" key={index}>
                 {column.map((post) => (
@@ -447,6 +648,7 @@ export function CreatorProfile({
                     creator={creator}
                     account={account}
                     asOf={asOf}
+                    platform={platform}
                   />
                 ))}
               </div>
@@ -500,7 +702,13 @@ export function CreatorProfile({
                 {sortedAllPosts.map((post) => {
                   const pct = topPercentileLabel(post.percentile);
                   const kindLabel =
-                    post.kind === "reply" ? "Reply" : post.kind === "quote" ? "Quote" : "Post";
+                    post.kind === "reply"
+                      ? "Reply"
+                      : post.kind === "quote"
+                        ? "Quote"
+                        : post.kind === "reel"
+                          ? "Short"
+                          : "Post";
                   const isBreakout = post.multiple !== null && post.multiple >= breakoutX;
                   return (
                     <tr
@@ -518,7 +726,7 @@ export function CreatorProfile({
                             style={{ color: "inherit", textDecoration: "none" }}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {post.text.replace(/\s+/g, " ").slice(0, 170)}
+                            {(post.title || post.text).replace(/\s+/g, " ").slice(0, 170)}
                           </Link>
                           <span className="tbl-meta">
                             {kindLabel}
@@ -675,14 +883,33 @@ export function CreatorProfile({
     );
   }
 
-  const statusPill = pending ? (
-    <span className="pill amber">Pending first scrape</span>
-  ) : account.enabled ? (
-    <span className="pill green">
-      {account.frequency === "Daily" ? "Tracking daily" : `Tracking · ${account.frequency}`}
+  const trackingStatus = getCreatorTrackingStatus({
+    ...account,
+    pending,
+    lastError: account.lastError ?? null,
+    metadataError: account.metadataError ?? null,
+    metadataStatus: account.metadataStatus ?? null,
+    syncing,
+  });
+  const statusPillClass =
+    trackingStatus.kind === "error" || trackingStatus.kind === "dead_letter"
+      ? "red"
+      : trackingStatus.kind === "paused"
+        ? "gray"
+        : trackingStatus.kind === "pending"
+          ? "amber"
+          : trackingStatus.kind === "syncing"
+            ? "blue"
+            : "green";
+  const statusPill = (
+    <span
+      className={`pill ${statusPillClass}`}
+      id="profile-tracking-status"
+      data-status-kind={trackingStatus.kind}
+      title={trackingStatus.detail ?? trackingStatus.label}
+    >
+      {trackingStatus.label}
     </span>
-  ) : (
-    <span className="pill gray">Paused</span>
   );
 
   return (
@@ -702,7 +929,13 @@ export function CreatorProfile({
           <div className="profile-name-row">
             <h1 className="profile-name">{creator.name}</h1>
             {account.verified ? <VerifiedBadge size={15} /> : null}
-            <span className={`type-tag ${typeTagClass(creator.type)}`}>{creator.type}</span>
+            <CreatorTagEditor
+              creatorHandle={creator.handle}
+              creatorTags={creator.tags ?? []}
+              variant="profile"
+              onTagsChange={(tags) => setCreator((prev) => ({ ...prev, tags }))}
+              onError={(message) => setToast(message)}
+            />
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
               <button
                 type="button"
@@ -745,6 +978,11 @@ export function CreatorProfile({
               Last scrape{" "}
               {account.lastScrapedAt ? `${fmtDateTime(account.lastScrapedAt)} UTC` : "pending"}
             </span>
+            {account.metadataCheckedAt ? (
+              <span>
+                Profile sync <b>{fmtDateTime(account.metadataCheckedAt)} UTC</b>
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="profile-actions">
@@ -769,11 +1007,43 @@ export function CreatorProfile({
             <button
               type="button"
               className="btn sm"
+              id="profile-sync-now"
+              title="Refresh public profile details (free metadata sync, no scrape spend)"
+              disabled={syncing}
+              onClick={() => void syncNow()}
+            >
+              <CreatorIcon name="refresh" size={15} />
+              {syncing ? "Syncing…" : "Sync now"}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
               id="profile-configure"
               onClick={() => setConfigureOpen(true)}
             >
               <CreatorIcon name="sliders" size={15} /> Configure
             </button>
+            {account.deadLetterAt ? (
+              <button
+                type="button"
+                className="btn sm"
+                id="profile-retry-dead-letter"
+                disabled={retrying}
+                onClick={() => void retryDeadLetter()}
+              >
+                <CreatorIcon name="refresh" size={15} /> {retrying ? "Retrying…" : "Retry now"}
+              </button>
+            ) : null}
+            <AgentSendButton
+              id="profile-send-agent"
+              className="btn sm"
+              context={creatorAgentContext({
+                creatorHandle: creator.handle,
+                creatorName: creator.name,
+                profileUrl: externalUrl,
+                platform,
+              })}
+            />
           </div>
           <span style={{ fontSize: 12, color: "var(--dim)" }}>
             {platformMeta.name} · tracked profile

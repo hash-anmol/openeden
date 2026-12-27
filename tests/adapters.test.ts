@@ -25,8 +25,8 @@ import {
 const SINCE = new Date("2026-12-20T00:00:00.000Z");
 
 describe("adapter registry contract", () => {
-  it("exposes four platforms with exact approved actors, fallbacks, prices and units", () => {
-    expect(PLATFORM_ORDER).toEqual(["x", "linkedin", "instagram", "youtube"]);
+  it("exposes five platforms with exact approved actors, fallbacks, prices and units", () => {
+    expect(PLATFORM_ORDER).toEqual(["x", "linkedin", "instagram", "youtube", "substack"]);
     expect(PLATFORMS.x).toMatchObject({
       name: "X (Twitter)",
       short: "X",
@@ -62,6 +62,15 @@ describe("adapter registry contract", () => {
       price: "$1.00",
       unit: "1,000 videos",
       handleHint: "@handle or youtube.com/@handle",
+    });
+    expect(PLATFORMS.substack).toMatchObject({
+      name: "Substack",
+      short: "Substack",
+      actor: "rss",
+      fallback: "rss",
+      price: "$0",
+      unit: "Apify cost",
+      handleHint: "publication.substack.com, substack.com/@handle or custom newsletter URL",
     });
     for (const key of PLATFORM_ORDER) {
       expect(PLATFORMS[key].note.length).toBeGreaterThan(10);
@@ -100,6 +109,7 @@ describe("adapter metadata and actor specs", () => {
     linkedin: "$2.00",
     instagram: "$2.30",
     youtube: "$0.50",
+    substack: "$0",
   };
 
   it("exposes PLATFORMS metadata plus primary/fallback actor specs", () => {
@@ -108,19 +118,35 @@ describe("adapter metadata and actor specs", () => {
       const metadata = PLATFORMS[platform];
       expect(adapter.platform).toBe(platform);
       expect(adapter.metadata).toBe(metadata);
-      expect(adapter.actors.primary).toMatchObject({
-        slug: metadata.actor,
-        label: "Recommended",
-        priceNote: metadata.note,
-        price: metadata.price,
-        unit: metadata.unit,
-      });
-      expect(adapter.actors.fallback).toMatchObject({
-        slug: metadata.fallback,
-        label: "Fallback",
-        price: fallbackPrices[platform],
-        unit: metadata.unit,
-      });
+      if (platform === "substack") {
+        expect(adapter.actors.primary).toMatchObject({
+          slug: metadata.actor,
+          label: "Free RSS",
+          priceNote: metadata.note,
+          price: metadata.price,
+          unit: metadata.unit,
+        });
+        expect(adapter.actors.fallback).toMatchObject({
+          slug: metadata.fallback,
+          label: "Free RSS",
+          price: "$0",
+          unit: metadata.unit,
+        });
+      } else {
+        expect(adapter.actors.primary).toMatchObject({
+          slug: metadata.actor,
+          label: "Recommended",
+          priceNote: metadata.note,
+          price: metadata.price,
+          unit: metadata.unit,
+        });
+        expect(adapter.actors.fallback).toMatchObject({
+          slug: metadata.fallback,
+          label: "Fallback",
+          price: fallbackPrices[platform],
+          unit: metadata.unit,
+        });
+      }
       expect(adapter.actors.fallback.priceNote.length).toBeGreaterThan(20);
       expect(metadata.handleHint.length).toBeGreaterThan(3);
       if (platform === "linkedin") {
@@ -153,7 +179,7 @@ describe("adapter metadata and actor specs", () => {
 
       const fallback = resolveAdapter(platform, metadata.fallback);
       expect(fallback.actor).toBe(metadata.fallback);
-      expect(fallback.isFallback).toBe(true);
+      expect(fallback.isFallback).toBe(metadata.fallback !== metadata.actor);
 
       const blank = resolveAdapter(platform, "   ");
       expect(blank.actor).toBe(metadata.actor);
@@ -197,10 +223,11 @@ describe("adapter buildInput", () => {
     expect(minimum).toEqual({
       scrape: "tweets",
       urls: ["https://x.com/solo"],
-      max_items: 100,
+      max_items: 25,
       tweet_type: "all",
       search_sort: "Latest",
     });
+    expect(x.buildInput(["@solo"], 15, undefined).max_items).toBe(15);
     expect(minimum).not.toHaveProperty("since");
     expect(x.buildInput(["@solo"], 25, undefined, x.actors.fallback.slug)).toEqual({
       twitterHandles: ["solo"],
@@ -306,6 +333,7 @@ describe("adapter buildInput", () => {
       maxResultsShorts: 100,
       maxResultStreams: 0,
       sortVideosBy: "NEWEST",
+      downloadSubtitles: false,
       oldestPostDate: "2026-12-20",
     });
     const fallback = youtube.buildInput(targets, 100, SINCE, youtube.metadata.fallback);
@@ -314,6 +342,7 @@ describe("adapter buildInput", () => {
       maxItems: 300,
       includeShorts: true,
       fetchLatestMetadata: true,
+      downloadSubtitles: false,
     });
     expect(fallback).not.toHaveProperty("oldestPostDate");
     expect(fallback).not.toHaveProperty("uploadDate");
@@ -325,6 +354,7 @@ describe("adapter buildInput", () => {
       maxItems: 50,
       includeShorts: true,
       fetchLatestMetadata: true,
+      downloadSubtitles: false,
     });
   });
 });

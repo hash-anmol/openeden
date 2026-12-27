@@ -5,6 +5,7 @@ import type { DiscoverPostView } from "@/lib/discover/types";
 import type { OutlierRules } from "@/lib/scoring";
 import {
   creatorTypeClass,
+  formatDateShort,
   formatNumber,
   formatRatio,
   linkifySegments,
@@ -14,7 +15,14 @@ import {
   relativeTime,
 } from "@/lib/discover/format";
 import { categoryFlagsForPost } from "@/lib/discover/filters";
+import { tagColorClass } from "@/lib/tags";
 import { MediaBlock } from "@/components/discover/MediaBlock";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { postAgentContext } from "@/lib/agents/context";
+import { AvatarImage } from "@/components/discover/SafeImage";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
+import { YouTubeVideoCard } from "@/components/discover/YouTubeVideoCard";
+import { platformTooltip } from "@/lib/discover/format";
 import {
   BrandIcon,
   DIcon,
@@ -55,6 +63,7 @@ export function PostCard({
   saving,
   onOpenPost,
   onToggleSaved,
+  onToast,
 }: {
   post: DiscoverPostView;
   rules: OutlierRules;
@@ -63,8 +72,28 @@ export function PostCard({
   saving: boolean;
   onOpenPost: (postId: string) => void;
   onToggleSaved: (postId: string, nextSaved: boolean) => void;
+  onToast?: (message: string) => void;
 }) {
   const creator = post.creator;
+  if (post.platform === "youtube") {
+    return (
+      <YouTubeVideoCard
+        post={post}
+        creator={creator}
+        asOfISO={asOfISO}
+        rules={rules}
+        saved={saved}
+        saving={saving}
+        showSave
+        showCreatorLinks
+        showPlatform
+        userNote={post.userNote}
+        onOpenPost={onOpenPost}
+        onToggleSaved={onToggleSaved}
+        onToast={onToast}
+      />
+    );
+  }
   const asOf = new Date(asOfISO);
   const flags = categoryFlagsForPost(
     {
@@ -79,7 +108,18 @@ export function PostCard({
   const showRatio = post.multiple !== null && post.multiple >= 1.5;
   const pct = percentileLabel(post.percentile);
   const creatorHref = `/creators/${encodeURIComponent(creator.handle)}`;
-  const initial = (creator.name || creator.handle || "?").slice(0, 1).toUpperCase();
+  const platformLabel = platformTooltip(post.platform);
+  const isNewsletter = post.platform === "substack";
+  const articleTitle = post.title?.trim() || "";
+  const articleSubtitle = post.subtitle?.trim() || "";
+  const articleExcerpt = post.excerpt?.trim() || post.text;
+  const articleExcerptBody =
+    articleSubtitle &&
+    articleExcerpt &&
+    articleSubtitle.toLowerCase() === articleExcerpt.toLowerCase()
+      ? ""
+      : articleExcerpt;
+  const readingTimeMinutes = post.readingTimeMinutes ?? 1;
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget) return;
@@ -91,7 +131,7 @@ export function PostCard({
 
   return (
     <article
-      className={`post-card ${post.media ? "media-card" : ""}`}
+      className={`post-card ${post.media ? "media-card" : ""} ${isNewsletter ? "newsletter-card" : ""}`.trim()}
       id={`post-${post.id}`}
       tabIndex={0}
       role="article"
@@ -113,12 +153,12 @@ export function PostCard({
           aria-label={`Open ${creator.name} profile`}
           tabIndex={-1}
         >
-          {creator.avatarUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img className="avatar" src={creator.avatarUrl} alt="" />
-          ) : (
-            <span className="avatar avatar-fallback">{initial}</span>
-          )}
+          <AvatarImage
+            className="avatar"
+            src={creator.avatarUrl}
+            name={creator.name}
+            handle={creator.handle}
+          />
         </Link>
         <div className="post-who">
           <Link
@@ -132,17 +172,46 @@ export function PostCard({
           </Link>
           <div className="post-sub">
             @{creator.handle} · {relativeTime(post.postedAt, asOfISO)}
+            {isNewsletter && post.author ? ` · ${post.author}` : ""}
             {post.kind === "quote" ? " · quoted" : ""}
           </div>
-          {creator.type ? (
+          {(creator.tags ?? []).length > 0 || creator.type ? (
             <div className="post-type-row">
-              <span className={`type-tag card-type ${creatorTypeClass(creator.type)}`}>
-                {creator.type}
-              </span>
+              {(creator.tags ?? []).length > 0 ? (
+                (creator.tags ?? []).slice(0, 3).map((tag) => (
+                  <span
+                    key={tag.id}
+                    className={`type-tag card-type ${tagColorClass(tag.color)}`}
+                  >
+                    {tag.name}
+                  </span>
+                ))
+              ) : (
+                <span className={`type-tag card-type ${creatorTypeClass(creator.type)}`}>
+                  {creator.type}
+                </span>
+              )}
             </div>
           ) : null}
         </div>
         <div className="post-head-right">
+          <AgentSendButton
+            id={`ai-${post.id}`}
+            iconOnly
+            className="post-ai-btn"
+            title={`Quick action for ${creator.name}`}
+            context={postAgentContext({
+              postId: post.id,
+              postUrl: post.url,
+              platform: post.platform,
+              kind: post.kind,
+              mediaKind: post.media?.type ?? null,
+              creatorHandle: creator.handle,
+              creatorName: creator.name,
+              title: post.text.slice(0, 80),
+              excerpt: post.text,
+            })}
+          />
           <button
             type="button"
             className={`save-btn ${saved ? "saved" : ""}`}
@@ -162,36 +231,113 @@ export function PostCard({
               <DIcon name="bookmark" size={17} />
             )}
           </button>
-          <span className="platform-mark" title="X (Twitter)">
+          <span
+            className="platform-mark"
+            title={platformLabel}
+            aria-label={platformLabel}
+            role="img"
+          >
             <BrandIcon name={platformBrand(post.platform)} size={15} />
           </span>
         </div>
       </div>
-      <PostText text={post.text} />
-      {post.media ? <MediaBlock media={post.media} /> : null}
-      <div className="post-foot">
-        <span className="metric" title={`${formatNumber(post.likes)} likes`}>
-          <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
-        </span>
-        <span className="metric" title={`${formatNumber(post.replies)} replies`}>
-          <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
-        </span>
-        <span className="metric" title={`${formatNumber(post.views)} views`}>
-          <DIcon name="eye" size={15} /> {formatNumber(post.views)}
-        </span>
-        <span className="badges">
-          {showRatio ? (
-            <span className={`badge ratio ${ratioTier(post.multiple)}`.trim()}>
-              {formatRatio(post.multiple)}
+      {isNewsletter ? (
+        <>
+          {post.media ? (
+            <MediaBlock
+              media={post.media}
+              platform={post.platform}
+              kind={post.kind}
+              className="newsletter-cover"
+            />
+          ) : (
+            <div className="newsletter-cover-fallback" aria-hidden="true">
+              <DIcon name="book" size={22} />
+              <span>{creator.name}</span>
+            </div>
+          )}
+          <div className="newsletter-body">
+            <h3 className="newsletter-title">{articleTitle || articleExcerpt || "Untitled newsletter"}</h3>
+            {articleSubtitle ? <div className="newsletter-sub">{articleSubtitle}</div> : null}
+            {articleExcerptBody ? (
+              <PostText text={articleExcerptBody} className="newsletter-excerpt" />
+            ) : null}
+          </div>
+          <div className="post-foot newsletter-foot">
+            <span className="metric">
+              <DIcon name="clock" size={14} /> {readingTimeMinutes} min read
             </span>
-          ) : null}
-          {pct ? (
-            <span className={`badge pct ${percentileTier(post.percentile)}`}>
-              {pct}
+            <span className="metric">{formatDateShort(post.postedAt)}</span>
+            <span className="badges">
+              <span className="newsletter-badge">
+                <BrandIcon name="substack" size={11} /> Newsletter · RSS
+              </span>
             </span>
+          </div>
+          {saved ? (
+            <UserNoteEditor
+              postId={post.id}
+              initialNote={post.userNote}
+              variant="saved"
+              idPrefix={`post-note-${post.id}`}
+              compact
+              onToast={onToast}
+            />
           ) : null}
-        </span>
-      </div>
+        </>
+      ) : (
+        <>
+          <PostText text={post.text} />
+          {(post.tags ?? []).length > 0 ? (
+            <div className="post-tag-row">
+              {(post.tags ?? []).slice(0, 4).map((tag) => (
+                <span key={tag.id} className={`type-tag card-type ${tagColorClass(tag.color)}`}>
+                  {tag.name}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {post.media ? (
+            <MediaBlock media={post.media} platform={post.platform} kind={post.kind} />
+          ) : null}
+          <div className="post-foot">
+            <span className="metric" title={`${formatNumber(post.likes)} likes`}>
+              <DIcon name="heart" size={15} /> {formatNumber(post.likes)}
+              <span className="metric-label">likes</span>
+            </span>
+            <span className="metric" title={`${formatNumber(post.replies)} comments`}>
+              <DIcon name="reply" size={15} /> {formatNumber(post.replies)}
+              <span className="metric-label">comments</span>
+            </span>
+            <span className="metric" title={`${formatNumber(post.views)} views`}>
+              <DIcon name="eye" size={15} /> {formatNumber(post.views)}
+              <span className="metric-label">views</span>
+            </span>
+            <span className="badges">
+              {showRatio ? (
+                <span className={`badge ratio ${ratioTier(post.multiple)}`.trim()}>
+                  {formatRatio(post.multiple)}
+                </span>
+              ) : null}
+              {pct ? (
+                <span className={`badge pct ${percentileTier(post.percentile)}`}>
+                  {pct}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          {saved ? (
+            <UserNoteEditor
+              postId={post.id}
+              initialNote={post.userNote}
+              variant="saved"
+              idPrefix={`post-note-${post.id}`}
+              compact
+              onToast={onToast}
+            />
+          ) : null}
+        </>
+      )}
     </article>
   );
 }

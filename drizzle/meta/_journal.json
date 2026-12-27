@@ -15,6 +15,83 @@
       "when": 1798053313804,
       "tag": "0001_workable_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798400000000,
+      "tag": "0002_youtube_two_tier",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798400001000,
+      "tag": "0003_multi_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798400002000,
+      "tag": "0004_luk67_scraping_watermarks",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798400003000,
+      "tag": "0005_luk71_autoscrap_scoping",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798400004000,
+      "tag": "0006_luk72_cost_guardrails",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798400005000,
+      "tag": "0007_luk63_api_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798400006000,
+      "tag": "0008_luk49_apify_rotation",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798400007000,
+      "tag": "0009_luk69_agent_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798400008000,
+      "tag": "0010_luk70_substack_rss",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798400009000,
+      "tag": "0011_luk65_user_note",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798400010000,
+      "tag": "0012_luk61_passkeys",
+      "breakpoints": true
     }
   ]
 }

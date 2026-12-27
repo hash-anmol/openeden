@@ -1,74 +1,37 @@
-"use client";
+import { describeAuthError, getAuthPublicStatus } from "@/server/auth/public-config";
+import { BrandMark } from "@/components/BrandMark";
+import { LoginForm } from "./LoginForm";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { Button, Icon, Input } from "@/components/ui";
+export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
-  const router = useRouter();
-  const [email, setEmail] = useState("admin@openeden.local");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+function firstParam(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || "Invalid email or password");
-      }
-      router.push("/");
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in failed");
-      setBusy(false);
-    }
-  }
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[]; error_description?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const errorCode = firstParam(params.error);
+  const errorDescription = firstParam(params.error_description);
+  const status = getAuthPublicStatus();
+  const initialError = describeAuthError(errorCode, errorDescription);
 
   return (
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <span className="sb-brand-mark"><Icon name="sparkle" size={16} /></span>
+          <span className="sb-brand-mark"><BrandMark size={16} /></span>
           <span className="sb-brand-name">OpenEden</span>
           <span className="sb-brand-oss">OSS</span>
         </div>
         <h1>Sign in</h1>
-        <p className="auth-sub">Self-hosted creator discovery workspace.</p>
-        <form onSubmit={submit} className="auth-form">
-          <label className="field">
-            <span>Email</span>
-            <Input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>Password</span>
-            <Input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-          {error ? <div className="auth-error">{error}</div> : null}
-          <Button type="submit" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
+        <p className="auth-sub">
+          Passwordless email link/code, passkey, or password — self-hosted creator discovery.
+        </p>
+        <LoginForm status={status} initialError={initialError} />
       </div>
     </div>
   );

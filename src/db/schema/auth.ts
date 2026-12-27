@@ -1,4 +1,5 @@
 import { relations } from "drizzle-orm";
+import type { ScrapeCaps } from "@/lib/scraping/run-plan";
 import {
   boolean,
   index,
@@ -76,6 +77,26 @@ export const verifications = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("verifications_identifier_idx").on(t.identifier)],
+);
+
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull(),
+    counter: integer("counter").notNull().default(0),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull().default(false),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    aaguid: text("aaguid"),
+  },
+  (t) => [index("passkeys_user_idx").on(t.userId), index("passkeys_credential_id_idx").on(t.credentialID)],
 );
 
 export const workspaces = pgTable(
@@ -173,6 +194,34 @@ export const workspaceSettings = pgTable("workspace_settings", {
   outlierRules: jsonb("outlier_rules").$type<typeof DEFAULT_OUTLIER_RULES>().notNull().default(DEFAULT_OUTLIER_RULES),
   creatorTypes: jsonb("creator_types").$type<string[]>().notNull().default(DEFAULT_CREATOR_TYPES),
   actorChoices: jsonb("actor_choices").$type<Record<string, unknown>>().notNull().default({}),
+  scrapeCaps: jsonb("scrape_caps").$type<ScrapeCaps>().notNull().default({}),
+  dailyBudgetCapUsd: numeric("daily_budget_cap_usd", { precision: 10, scale: 4 }),
+  scrapingPaused: boolean("scraping_paused").notNull().default(false),
+  scrapingPausedAt: timestamp("scraping_paused_at", { withTimezone: true }),
+  scrapingPauseReason: text("scraping_pause_reason"),
+  cacheDedupTtlHours: integer("cache_dedup_ttl_hours").notNull().default(24),
+  youtubeStrategy: text("youtube_strategy")
+    .$type<"auto" | "rss_api" | "rss_apify" | "apify_only">()
+    .notNull()
+    .default("auto"),
+  youtubeTranscriptActor: text("youtube_transcript_actor")
+    .notNull()
+    .default("streamers/youtube-scraper"),
+  youtubeTranscriptCostCapUsd: numeric("youtube_transcript_cost_cap_usd", {
+    precision: 10,
+    scale: 4,
+  })
+    .notNull()
+    .default("0.05"),
+  instagramTranscriptActor: text("instagram_transcript_actor")
+    .notNull()
+    .default("firsthand/instagram-reel-transcripts"),
+  instagramTranscriptCostCapUsd: numeric("instagram_transcript_cost_cap_usd", {
+    precision: 10,
+    scale: 4,
+  })
+    .notNull()
+    .default("0.05"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -180,6 +229,7 @@ export const workspaceSettings = pgTable("workspace_settings", {
 export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
   accounts: many(accounts),
+  passkeys: many(passkeys),
   memberships: many(workspaceMembers),
 }));
 

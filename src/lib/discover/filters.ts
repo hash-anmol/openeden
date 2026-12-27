@@ -9,6 +9,12 @@ import {
   mediaSummary,
   percentileLabel,
 } from "@/lib/discover/format";
+import { isYouTubeShort } from "@/lib/youtube/video";
+import {
+  itemMatchesTagTokens,
+  normalizeTagMatchMode,
+  parseTagFilterTokens,
+} from "@/lib/tags";
 import {
   ALL_PLATFORMS,
   DEFAULT_DISCOVER_PARAMS,
@@ -39,6 +45,7 @@ export const FORMAT_LABELS: Record<DiscoverFormat, string> = {
   media: "With media",
   video: "Videos only",
   text: "Text only",
+  reel: "Shorts only",
 };
 
 export const FORMAT_CHIP_LABELS: Record<DiscoverFormat, string> = {
@@ -46,7 +53,23 @@ export const FORMAT_CHIP_LABELS: Record<DiscoverFormat, string> = {
   media: "With media",
   video: "Videos",
   text: "Text only",
+  reel: "Shorts",
 };
+
+export interface FollowersRange {
+  id: string;
+  label: string;
+  min: number | null;
+  max: number | null;
+}
+
+/** Audience-size bucket presets shared by the filter popover and tests. */
+export const FOLLOWERS_RANGES: readonly FollowersRange[] = [
+  { id: "under-10k", label: "<10K", min: null, max: 9_999 },
+  { id: "10k-50k", label: "10K\u201350K", min: 10_000, max: 49_999 },
+  { id: "50k-250k", label: "50K\u2013250K", min: 50_000, max: 249_999 },
+  { id: "250k-plus", label: "250K+", min: 250_000, max: null },
+];
 
 export const SORT_LABELS: Record<DiscoverSort, string> = {
   outlier: "Outlier score",
@@ -60,6 +83,7 @@ export const PLATFORM_LABELS: Record<DiscoverPlatform, string> = {
   linkedin: "LinkedIn",
   instagram: "Instagram",
   youtube: "YouTube",
+  substack: "Substack",
 };
 
 export const CATEGORY_OPTIONS: { key: DiscoverCategory; label: string }[] = [
@@ -78,9 +102,9 @@ const CATEGORY_VALUES = new Set<DiscoverCategory>([
   "greats",
   "saved",
 ]);
-const FORMAT_VALUES = new Set<DiscoverFormat>(["all", "media", "video", "text"]);
+const FORMAT_VALUES = new Set<DiscoverFormat>(["all", "media", "video", "text", "reel"]);
 const SORT_VALUES = new Set<DiscoverSort>(["outlier", "views", "likes", "newest"]);
-const LAYOUT_VALUES = new Set<DiscoverLayout>(["masonry", "list"]);
+const LAYOUT_VALUES = new Set<DiscoverLayout>(["masonry", "list", "packaging"]);
 
 const ALIAS_CATEGORY: Record<string, DiscoverCategory> = {
   all: "all",
@@ -143,10 +167,22 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
     : "all";
 
   const rawFormat = readString(input, "format") ?? readString(input, "media");
+  const rawFormatKey = (rawFormat ?? "").trim().toLowerCase();
+  const formatAlias: Record<string, DiscoverFormat> = {
+    short: "reel",
+    shorts: "reel",
+    reels: "reel",
+    videos: "video",
+    video: "video",
+    text: "text",
+    texts: "text",
+    media: "media",
+    all: "all",
+  };
   const format = rawFormat
-    ? FORMAT_VALUES.has(rawFormat.trim().toLowerCase() as DiscoverFormat)
-      ? (rawFormat.trim().toLowerCase() as DiscoverFormat)
-      : "all"
+    ? FORMAT_VALUES.has(rawFormatKey as DiscoverFormat)
+      ? (rawFormatKey as DiscoverFormat)
+      : formatAlias[rawFormatKey] ?? "all"
     : "all";
 
   const rawSort = readString(input, "sort");
@@ -166,8 +202,12 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
   const qRaw = readString(input, "q") ?? "";
   const q = qRaw.trim().slice(0, 200);
 
-  const followersMinRaw = parsePositiveInt(readString(input, "followersMin"));
-  const followersMaxRaw = parsePositiveInt(readString(input, "followersMax"));
+  const followersMinRaw = parsePositiveInt(
+    readString(input, "minFollowers") ?? readString(input, "followersMin"),
+  );
+  const followersMaxRaw = parsePositiveInt(
+    readString(input, "maxFollowers") ?? readString(input, "followersMax"),
+  );
   const pctTopRaw = parsePositiveNumber(readString(input, "pctTop"));
   const pctTop =
     pctTopRaw !== null && pctTopRaw <= 100 ? pctTopRaw : null;
@@ -175,6 +215,14 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
   const minOutlier = parsePositiveNumber(readString(input, "minOutlier"));
   const postRaw = readString(input, "post");
   const post = postRaw && postRaw.trim() ? postRaw.trim().slice(0, 128) : null;
+  const tagsRaw = input.tags ?? input.tag;
+  const tags = parseTagFilterTokens(tagsRaw);
+  const tagMode = normalizeTagMatchMode(
+    readString(input, "tagMode") ??
+      readString(input, "tagMatch") ??
+      readString(input, "tagMatchMode") ??
+      readString(input, "match"),
+  );
 
   const included = readString(input, "replies") ?? readString(input, "includeReplies");
 
@@ -193,6 +241,8 @@ export function parseDiscoverParams(input: SearchParamsRecord = {}): DiscoverPar
     layout,
     limit: parseLimit(readString(input, "limit")),
     post,
+    tags,
+    tagMode,
   };
 }
 
@@ -222,6 +272,8 @@ export function buildDiscoverSearch(params: DiscoverParams): string {
     search.set("limit", String(params.limit));
   }
   if (params.post) search.set("post", params.post);
+  if (params.tags.length > 0) search.set("tags", params.tags.join(","));
+  if (params.tagMode !== "any") search.set("tagMode", params.tagMode);
   const text = search.toString();
   return text ? `?${text}` : "";
 }
@@ -236,6 +288,7 @@ export function countActiveFilters(params: DiscoverParams): number {
   if (params.minOutlier !== null) count += 1;
   if (params.pctTop !== null) count += 1;
   if (params.withinDays !== null) count += 1;
+  if (params.tags.length > 0) count += 1;
   return count;
 }
 
@@ -308,6 +361,7 @@ export interface DiscoverFilterablePost {
   platform: string;
   kind: string;
   text: string;
+  title?: string | null;
   creatorName: string;
   creatorHandle: string;
   creatorType: string;
@@ -322,18 +376,21 @@ export interface DiscoverFilterablePost {
   shares?: number | null;
   saves?: number | null;
   media: unknown;
+  mediaKind?: string | null;
   postedAt: string | Date;
   multiple: number | null;
   percentile: number | null;
   saved: boolean;
   url?: string | null;
   accountId?: string | null;
+  tags?: Array<{ id: string; name: string; slug: string }>;
+  creatorTags?: string[];
 }
 
 export function matchesSearchTokens(
   post: Pick<
     DiscoverFilterablePost,
-    "text" | "creatorName" | "creatorHandle" | "creatorType" | "creatorBio"
+    "text" | "title" | "creatorName" | "creatorHandle" | "creatorType" | "creatorBio"
   >,
   query: string,
 ): boolean {
@@ -341,6 +398,7 @@ export function matchesSearchTokens(
   if (!trimmed) return true;
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   const haystack = [
+    post.title ?? "",
     post.text,
     post.creatorName,
     post.creatorHandle,
@@ -352,12 +410,40 @@ export function matchesSearchTokens(
   return tokens.every((token) => haystack.includes(token));
 }
 
-export function matchesPostFormat(post: Pick<DiscoverFilterablePost, "media">, format: DiscoverFormat): boolean {
+export function isShortFormPost(post: {
+  platform?: string | null;
+  kind?: string | null;
+  media?: unknown;
+  url?: string | null;
+  mediaKind?: string | null;
+  title?: string | null;
+}): boolean {
+  const kind = (post.kind ?? "").trim().toLowerCase();
+  if (kind === "reel" || kind === "short" || kind === "shorts") return true;
+  if ((post.platform ?? "").trim().toLowerCase() === "youtube") {
+    return isYouTubeShort({
+      kind: post.kind,
+      url: post.url,
+      mediaKind: post.mediaKind,
+      title: post.title,
+    });
+  }
+  return false;
+}
+
+export function matchesPostFormat(
+  post: Pick<DiscoverFilterablePost, "media"> &
+    Partial<Pick<DiscoverFilterablePost, "platform" | "kind" | "title" | "url" | "mediaKind">>,
+  format: DiscoverFormat,
+): boolean {
   const media = mediaSummary(post.media);
   if (format === "all") return true;
   if (format === "media") return media !== null;
-  if (format === "video") return media?.type === "video";
-  return media === null;
+  if (format === "video") return media?.type === "video" && !isShortFormPost(post);
+  if (format === "reel") {
+    return isShortFormPost(post) || (media?.type === "video" && post.kind === "reel");
+  }
+  return media === null && !isShortFormPost(post);
 }
 
 export function matchesDiscoverCategory(
@@ -402,6 +488,7 @@ export function passesDiscoverFilters(
   if (!params.platforms.includes(post.platform as DiscoverPlatform)) return false;
   if (!matchesPostFormat(post, params.format)) return false;
   if (!matchesSearchTokens(post, params.q)) return false;
+  if (!itemMatchesTagTokens(post.tags, params.tags, params.tagMode)) return false;
 
   const flags = categoryFlagsForPost(
     {
@@ -467,21 +554,28 @@ export interface OutlierMathSummary {
 }
 
 export function buildOutlierMath(input: {
-  views: number | null;
+  views?: number | null;
+  value?: number | null;
+  metricLabel?: string;
   multiple: number | null;
   baseline: DiscoverBaselineInfo | null;
   percentile: number | null;
   totalPosts: number;
   fallbackMedian?: number | null;
 }): OutlierMathSummary {
-  const { views, multiple, baseline, percentile, totalPosts } = input;
+  const metricLabel = input.metricLabel?.trim() || "views";
+  const value = input.value !== undefined ? input.value : (input.views ?? null);
+  const { multiple, baseline, percentile, totalPosts } = input;
   const median = baseline?.median ?? input.fallbackMedian ?? null;
   const pct = percentileLabel(percentile);
-  const pctTail = pct ? ` ${pct} of all ${formatInt(totalPosts)} posts by views.` : "";
-  if (views === null) {
+  const pctTail = pct ? ` ${pct} of all ${formatInt(totalPosts)} posts by ${metricLabel}.` : "";
+  if (value === null) {
     return {
       headline: "—",
-      formula: "No view count captured for this post.",
+      formula:
+        metricLabel === "views"
+          ? "No view count captured for this post."
+          : `No ${metricLabel} count captured for this post.`,
       detail: pct ? `Percentile:${pctTail.trim()}` : "",
     };
   }
@@ -503,7 +597,7 @@ export function buildOutlierMath(input: {
   if (methodVersion) baselineBits.push(methodVersion);
   return {
     headline: formatRatio(multiple),
-    formula: `${formatInt(views)} views ÷ ${formatInt(median)} creator median = ${formatRatio(multiple)}`,
+    formula: `${formatInt(value)} ${metricLabel} ÷ ${formatInt(median)} creator median = ${formatRatio(multiple)}`,
     detail: `Baseline: ${baselineBits.join(" · ")}.${pctTail}`,
   };
 }

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import type { ApifyTestResponse, PublicSettingsConnection } from "@/server/settings/types";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
+import { ApifyAccountsManager } from "@/components/apify/ApifyAccountsManager";
 import { CardHead } from "./CardHead";
 import { ReplaceKeyModal } from "./ReplaceKeyModal";
 import { SettingsIcon } from "./icons";
@@ -9,13 +11,17 @@ import { connectionPill, formatUsd } from "./helpers";
 
 export function ApifyCard({
   connection,
+  accounts,
   apify,
   onConnectionChange,
+  onAccountsChange,
   notify,
 }: {
   connection: PublicSettingsConnection;
+  accounts: PublicApifyAccount[];
   apify: { spendUsd: number; capUsd: number; percent: number };
   onConnectionChange: (connection: PublicSettingsConnection) => void;
+  onAccountsChange: (accounts: PublicApifyAccount[]) => void;
   notify: (message: string, tone?: "ok" | "error") => void;
 }) {
   const [testing, setTesting] = useState(false);
@@ -126,8 +132,9 @@ export function ApifyCard({
         aside={<span className={pill.className}>{pill.label}</span>}
       />
       <p className="sc-sub">
-        Your workspace&apos;s own token. Encrypted at rest, only decrypted in the worker when a run
-        starts.
+        Your workspace&apos;s own Apify accounts. Keys are encrypted at rest and only decrypted in
+        the worker when a run starts. Multiple accounts rotate automatically on budget, quota,
+        auth or rate-limit failures.
       </p>
 
       <div className="key-line">
@@ -284,6 +291,13 @@ export function ApifyCard({
           <span className="pill gray">{connection.hasKey ? "Encrypted" : "No key"}</span>
         </div>
       </div>
+
+      <ApifyAccountsManager
+        accounts={accounts}
+        onAccountsChange={onAccountsChange}
+        notify={notify}
+        idPrefix="settings-apify-accounts"
+      />
 
       <ReplaceKeyModal
         open={replaceOpen}

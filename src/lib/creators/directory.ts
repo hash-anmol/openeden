@@ -1,3 +1,4 @@
+import { itemMatchesTagTokens, normalizeTagMatchMode } from "@/lib/tags";
 import type { DirectoryCreator, DirectoryStats } from "./types";
 
 export type DirectorySortKey =
@@ -68,19 +69,52 @@ export function sortDirectoryCreators(
   });
 }
 
+export interface DirectoryFilterOptions {
+  q?: string | null;
+  type?: string | null;
+  sort?: string | null;
+  dir?: string | null;
+  tags?: string | string[] | null;
+  tagMode?: string | null;
+}
+
+function parseFilterTokens(raw: string | string[] | null | undefined): string[] {
+  if (!raw) return [];
+  const text = Array.isArray(raw) ? raw.join(",") : raw;
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const part of text.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tokens.push(trimmed);
+  }
+  return tokens;
+}
+
 export function filterAndSortDirectoryCreators(
   creators: DirectoryCreator[],
-  opts?: { q?: string | null; type?: string | null; sort?: string | null; dir?: string | null },
+  opts?: DirectoryFilterOptions,
 ): DirectoryCreator[] {
   const q = (opts?.q ?? "").trim().toLowerCase();
   const typeFilter = (opts?.type ?? "").trim().toLowerCase();
+  const tagTokens = parseFilterTokens(opts?.tags);
+  const tagMode = normalizeTagMatchMode(opts?.tagMode ?? undefined);
   let rows = creators;
   if (typeFilter && typeFilter !== "all") {
     rows = rows.filter((c) => c.type.toLowerCase() === typeFilter);
   }
+  if (tagTokens.length > 0) {
+    rows = rows.filter((c) => itemMatchesTagTokens(c.tags, tagTokens, tagMode));
+  }
   if (q) {
     rows = rows.filter((c) => {
-      const hay = [c.name, c.handle, c.accountHandle, c.bio, c.type].join(" ").toLowerCase();
+      const tagText = (c.tags ?? []).map((tag) => tag.name).join(" ");
+      const hay = [c.name, c.handle, c.accountHandle, c.bio, c.type, tagText]
+        .join(" ")
+        .toLowerCase();
       return hay.includes(q);
     });
   }
@@ -102,7 +136,10 @@ export function mergeCreatorTypes(base: string[] | null | undefined, creators: D
     result.push(trimmed);
   };
   for (const type of base && base.length ? base : fallback) push(type);
-  for (const creator of creators) push(creator.type);
+  for (const creator of creators) {
+    push(creator.type);
+    for (const tag of creator.tags ?? []) push(tag.name);
+  }
   return result;
 }
 

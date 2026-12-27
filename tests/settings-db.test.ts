@@ -446,12 +446,13 @@ describe.skipIf(!dbAvailable)("settings persistence and Apify secrets", () => {
       onboardingComplete: true,
       user: { name: "Settings Tester", email: `settings-${suffix}@openeden.test`, role: "admin" },
     });
-    expect(snapshot.platforms).toHaveLength(4);
+    expect(snapshot.platforms).toHaveLength(5);
     expect(snapshot.platforms.map((platform) => platform.key)).toEqual([
       "x",
       "linkedin",
       "instagram",
       "youtube",
+      "substack",
     ]);
     expect(snapshot.settings.dailyTime).toBe("07:00");
     expect(snapshot.settings.timezone).toBe("UTC");

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Platform } from "@/lib/adapters/registry";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 import type {
   LibrarySummary,
   PublicConnection,
@@ -235,8 +236,12 @@ export function ScrapingConsole({
           if (p.key !== platformKey) return p;
           name = p.name;
           const entry = config[p.key] ?? {};
-          const actor =
-            entry.actor === p.primaryActor || entry.actor === p.fallbackActor ? entry.actor : p.actor;
+          const knownSlugs = new Set([
+            p.primaryActor,
+            p.fallbackActor,
+            ...(p.actorOptions ?? []).map((option) => option.slug),
+          ]);
+          const actor = entry.actor && knownSlugs.has(entry.actor) ? entry.actor : p.actor;
           return {
             ...p,
             enabled: next,
@@ -308,6 +313,36 @@ export function ScrapingConsole({
     });
   }
 
+  function handleAccountsChange(next: PublicApifyAccount[]) {
+    setSnapshot((prev) => {
+      const primary = next[0];
+      const connection = primary
+        ? {
+            ...prev.connection,
+            label: primary.label,
+            status: primary.status,
+            last4: primary.last4,
+            maskedKey: primary.maskedKey,
+            hasKey: primary.hasKey,
+            budgetCapUsd: primary.budgetCapUsd ?? prev.connection.budgetCapUsd,
+          }
+        : prev.connection;
+      return {
+        ...prev,
+        accounts: next,
+        connection,
+        stats: {
+          ...prev.stats,
+          budgetCapUsd: connection.budgetCapUsd,
+          budgetPercent:
+            connection.budgetCapUsd > 0
+              ? (prev.stats.spendUsd / connection.budgetCapUsd) * 100
+              : 0,
+        },
+      };
+    });
+  }
+
   function handleLibraryChange(next: LibrarySummary) {
     setSnapshot((prev) => ({ ...prev, library: next }));
   }
@@ -348,7 +383,7 @@ export function ScrapingConsole({
             data-action="run-scrape"
             id="run-now-btn"
             onClick={() => void handleRunNow()}
-            disabled={starting || hasActive}
+            disabled={starting || hasActive || (stats.scrapingPaused && !snapshot.demoMode)}
           >
             <ScrapingIcon
               name={starting || hasActive ? "spinner" : "refresh"}
@@ -359,6 +394,26 @@ export function ScrapingConsole({
           </button>
         </div>
       </div>
+
+      {stats.scrapingPaused ? (
+        <div
+          className="ob-result err"
+          id="scraping-paused-banner"
+          role="status"
+          style={{ marginTop: 0, marginBottom: 14 }}
+        >
+          <span
+            className="ob-result-ico"
+            style={{ background: "rgba(226,110,100,.16)", color: "#f3b3ac" }}
+          >
+            <ScrapingIcon name="alert" size={16} />
+          </span>
+          <div style={{ flex: 1 }}>
+            All scraping is paused{stats.pausedReason ? ` — ${stats.pausedReason}` : ""}. Scheduled,
+            auto-add and manual paid runs are blocked; resume in Settings → Scraping.
+          </div>
+        </div>
+      ) : null}
 
       {errorNotice ? (
         <div className="ob-result err" id="scrape-error" role="alert" style={{ marginTop: 0, marginBottom: 14 }}>
@@ -509,6 +564,7 @@ export function ScrapingConsole({
                   <th>Run</th>
                   <th>Status</th>
                   <th>Trigger</th>
+                  <th>Account</th>
                   <th>Started</th>
                   <th>Duration</th>
                   <th>Creators</th>
@@ -547,6 +603,18 @@ export function ScrapingConsole({
                         <RunStatusPill run={r} />
                       </td>
                       <td>{triggerLabel(r.trigger)}</td>
+                      <td>
+                        {r.accountLabel ? (
+                          <>
+                            <span>{r.accountLabel}</span>
+                            {r.accountLast4 ? (
+                              <div className="sub">••••{r.accountLast4}</div>
+                            ) : null}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td>
                         {formatZonedDateTime(r.startedAt ?? r.createdAt, timezone)}
                         {r.status === "running" ? (
@@ -610,9 +678,11 @@ export function ScrapingConsole({
       <div className="scrape-bottom">
         <ConnectionPanel
           connection={snapshot.connection}
+          accounts={snapshot.accounts}
           platforms={snapshot.platforms}
           spendUsd={stats.spendUsd}
           onChange={handleConnectionChange}
+          onAccountsChange={handleAccountsChange}
           notify={notify}
         />
         <LibraryPanel
@@ -627,7 +697,7 @@ export function ScrapingConsole({
         <ScrapingIcon name="info" size={14} />
         <span>
           {snapshot.demoMode
-            ? "Demo console: runs use a mocked Apify client and fixture dataset — no Apify call is made and no external spend occurs. Holds, settlement and run state still flow through Postgres."
+            ? "Demo Mode — simulated posts (no live scraping). Runs use a mocked Apify client and fixture dataset — no Apify call is made and no external spend occurs. Holds, settlement and run state still flow through Postgres."
             : "Runs use your encrypted Apify key inside the worker. Dataset items are deduped by platform + post ID; costs settle from Apify's reported usageTotalUsd."}
         </span>
       </div>

@@ -257,6 +257,7 @@ const draftPatchSchema = z.object({
       linkedin: z.boolean().optional(),
       instagram: z.boolean().optional(),
       youtube: z.boolean().optional(),
+      substack: z.boolean().optional(),
     })
     .optional(),
   selected: z.array(z.string()).max(1000).optional(),
@@ -619,25 +620,30 @@ export async function saveOnboardingDraft(
   const client = await pool.connect();
   try {
     await client.query("begin");
-    const connRes = await client.query<{ actor_config: unknown }>(
-      `select actor_config from provider_connections
-        where workspace_id = $1 and provider = 'apify' for update`,
+    const connRes = await client.query<{ id: string; actor_config: unknown }>(
+      `select id, actor_config from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1 for update`,
       [workspaceId],
     );
+    const primaryId = connRes.rows[0]?.id ?? null;
     const current = readStoredDraftFromActorConfig(connRes.rows[0]?.actor_config);
     const merged = mergeStoredDraft(current, patch);
-    await client.query(
-      `update provider_connections
-          set actor_config = jsonb_set(
-                coalesce(actor_config, '{}'::jsonb),
-                '{_onboarding}',
-                $2::jsonb,
-                true
-              ),
-              updated_at = now()
-        where workspace_id = $1 and provider = 'apify'`,
-      [workspaceId, JSON.stringify(merged)],
-    );
+    if (primaryId) {
+      await client.query(
+        `update provider_connections
+            set actor_config = jsonb_set(
+                  coalesce(actor_config, '{}'::jsonb),
+                  '{_onboarding}',
+                  $2::jsonb,
+                  true
+                ),
+                updated_at = now()
+          where id = $1`,
+        [primaryId, JSON.stringify(merged)],
+      );
+    }
     if (
       patch.workspaceName !== undefined ||
       patch.role !== undefined ||
@@ -660,12 +666,14 @@ export async function saveOnboardingDraft(
           where workspace_id = $1`,
         [workspaceId, patch.budget.toFixed(4)],
       );
-      await client.query(
-        `update provider_connections
-            set budget_cap_usd = $2::numeric, updated_at = now()
-          where workspace_id = $1 and provider = 'apify'`,
-        [workspaceId, patch.budget.toFixed(4)],
-      );
+      if (primaryId) {
+        await client.query(
+          `update provider_connections
+              set budget_cap_usd = $2::numeric, updated_at = now()
+            where id = $1`,
+          [primaryId, patch.budget.toFixed(4)],
+        );
+      }
     }
     await client.query("commit");
     return { ok: true, draft: merged };
@@ -750,43 +758,44 @@ export async function saveOnboardingConnection(
     try {
       await client.query("begin");
       const connRes = await client.query<{
+        id: string;
         status: string;
         last4: string | null;
         secret_ciphertext: string | null;
         budget_cap_usd: string | number;
         actor_config: unknown;
       }>(
-        `select status, last4, secret_ciphertext, budget_cap_usd, actor_config
+        `select id, status, last4, secret_ciphertext, budget_cap_usd, actor_config
            from provider_connections
-          where workspace_id = $1 and provider = 'apify' for update`,
+          where workspace_id = $1 and provider = 'apify'
+          order by priority asc, created_at asc, id asc
+          limit 1 for update`,
         [workspaceId],
       );
       const row = connRes.rows[0];
       const stored = readStoredDraftFromActorConfig(row?.actor_config);
       nextBudget = budgetFromBody;
       nextDraft = { ...stored, budget: nextBudget };
-      await client.query(
-        `update provider_connections
-            set budget_cap_usd = $2::numeric, updated_at = now()
-          where workspace_id = $1 and provider = 'apify'`,
-        [workspaceId, nextBudget.toFixed(4)],
-      );
+      if (row?.id) {
+        await client.query(
+          `update provider_connections
+              set budget_cap_usd = $2::numeric,
+                  actor_config = jsonb_set(
+                    coalesce(actor_config, '{}'::jsonb),
+                    '{_onboarding}',
+                    $3::jsonb,
+                    true
+                  ),
+                  updated_at = now()
+            where id = $1`,
+          [row.id, nextBudget.toFixed(4), JSON.stringify(nextDraft)],
+        );
+      }
       await client.query(
         `update workspace_settings
             set budget_cap_usd = $2::numeric, updated_at = now()
           where workspace_id = $1`,
         [workspaceId, nextBudget.toFixed(4)],
-      );
-      await client.query(
-        `update provider_connections
-            set actor_config = jsonb_set(
-                  coalesce(actor_config, '{}'::jsonb),
-                  '{_onboarding}',
-                  $2::jsonb,
-                  true
-                )
-          where workspace_id = $1 and provider = 'apify'`,
-        [workspaceId, JSON.stringify(nextDraft)],
       );
       await client.query("commit");
       updatedConnection = {
@@ -845,15 +854,18 @@ export async function saveOnboardingConnection(
   try {
     await client.query("begin");
     const connRes = await client.query<{
+      id: string;
       status: string;
       last4: string | null;
       secret_ciphertext: string | null;
       budget_cap_usd: string | number;
       actor_config: unknown;
     }>(
-      `select status, last4, secret_ciphertext, budget_cap_usd, actor_config
+      `select id, status, last4, secret_ciphertext, budget_cap_usd, actor_config
          from provider_connections
-        where workspace_id = $1 and provider = 'apify' for update`,
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1 for update`,
       [workspaceId],
     );
     const row = connRes.rows[0];
@@ -871,31 +883,6 @@ export async function saveOnboardingConnection(
         nextBudget = bodyBudget(row?.budget_cap_usd, connection.budgetCapUsd);
       }
     }
-    await client.query(
-      `update provider_connections
-          set secret_ciphertext = $2,
-              key_version = $3,
-              last4 = $4,
-              status = $5,
-              tested_at = now(),
-              budget_cap_usd = $6::numeric,
-              updated_at = now()
-        where workspace_id = $1 and provider = 'apify'`,
-      [
-        workspaceId,
-        encrypted.ciphertext,
-        encrypted.keyVersion,
-        encrypted.last4,
-        status,
-        nextBudget.toFixed(4),
-      ],
-    );
-    await client.query(
-      `update workspace_settings
-          set budget_cap_usd = $2::numeric, updated_at = now()
-        where workspace_id = $1`,
-      [workspaceId, nextBudget.toFixed(4)],
-    );
     nextDraft = {
       ...stored,
       tokenTested: true,
@@ -906,16 +893,43 @@ export async function saveOnboardingConnection(
       plan: tested.plan ?? null,
       budget: nextBudget,
     };
+    if (row?.id) {
+      await client.query(
+        `update provider_connections
+            set secret_ciphertext = $2,
+                key_version = $3,
+                last4 = $4,
+                status = $5,
+                tested_at = now(),
+                budget_cap_usd = $6::numeric,
+                actor_config = jsonb_set(
+                  coalesce(actor_config, '{}'::jsonb),
+                  '{_onboarding}',
+                  $7::jsonb,
+                  true
+                ),
+                cooldown_until = null,
+                last_error = null,
+                last_error_at = null,
+                enabled = true,
+                updated_at = now()
+          where id = $1`,
+        [
+          row.id,
+          encrypted.ciphertext,
+          encrypted.keyVersion,
+          encrypted.last4,
+          status,
+          nextBudget.toFixed(4),
+          JSON.stringify(nextDraft),
+        ],
+      );
+    }
     await client.query(
-      `update provider_connections
-          set actor_config = jsonb_set(
-                coalesce(actor_config, '{}'::jsonb),
-                '{_onboarding}',
-                $2::jsonb,
-                true
-              )
-        where workspace_id = $1 and provider = 'apify'`,
-      [workspaceId, JSON.stringify(nextDraft)],
+      `update workspace_settings
+          set budget_cap_usd = $2::numeric, updated_at = now()
+        where workspace_id = $1`,
+      [workspaceId, nextBudget.toFixed(4)],
     );
     await client.query("commit");
     nextLast4 = encrypted.last4;
@@ -949,25 +963,30 @@ async function mutateStoredDraft(
   const client = await pool.connect();
   try {
     await client.query("begin");
-    const connRes = await client.query<{ actor_config: unknown }>(
-      `select actor_config from provider_connections
-        where workspace_id = $1 and provider = 'apify' for update`,
+    const connRes = await client.query<{ id: string; actor_config: unknown }>(
+      `select id, actor_config from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1 for update`,
       [workspaceId],
     );
+    const rowId = connRes.rows[0]?.id ?? null;
     const current = readStoredDraftFromActorConfig(connRes.rows[0]?.actor_config);
     const next = mutate(current);
-    await client.query(
-      `update provider_connections
-          set actor_config = jsonb_set(
-                coalesce(actor_config, '{}'::jsonb),
-                '{_onboarding}',
-                $2::jsonb,
-                true
-              ),
-              updated_at = now()
-        where workspace_id = $1 and provider = 'apify'`,
-      [workspaceId, JSON.stringify(next)],
-    );
+    if (rowId) {
+      await client.query(
+        `update provider_connections
+            set actor_config = jsonb_set(
+                  coalesce(actor_config, '{}'::jsonb),
+                  '{_onboarding}',
+                  $2::jsonb,
+                  true
+                ),
+                updated_at = now()
+          where id = $1`,
+        [rowId, JSON.stringify(next)],
+      );
+    }
     await client.query("commit");
     return { draft: next };
   } catch (err) {
@@ -1148,7 +1167,9 @@ export async function finishOnboarding(
     }>(
       `select id, status, actor_config, budget_cap_usd
          from provider_connections
-        where workspace_id = $1 and provider = 'apify' for update`,
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1 for update`,
       [workspaceId],
     );
     if (!settingsRes.rows[0]) {
@@ -1207,8 +1228,8 @@ export async function finishOnboarding(
           set budget_cap_usd = $2::numeric,
               actor_config = $3::jsonb,
               updated_at = now()
-        where workspace_id = $1 and provider = 'apify'`,
-      [workspaceId, budget.toFixed(4), JSON.stringify(finalOverrides)],
+        where id = $1`,
+      [connectionId, budget.toFixed(4), JSON.stringify(finalOverrides)],
     );
 
     const desiredAccountIds = new Set<string>();
@@ -1522,7 +1543,12 @@ export async function skipOnboardingToApp(
       `update provider_connections
           set actor_config = coalesce(actor_config, '{}'::jsonb) - '_onboarding',
               updated_at = now()
-        where workspace_id = $1 and provider = 'apify'`,
+        where id = (
+          select id from provider_connections
+           where workspace_id = $1 and provider = 'apify'
+           order by priority asc, created_at asc, id asc
+           limit 1
+        )`,
       [workspaceId],
     );
     await client.query("commit");

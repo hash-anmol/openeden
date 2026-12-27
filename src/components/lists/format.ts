@@ -1,3 +1,5 @@
+import { creatorTypeClass } from "@/lib/discover/format";
+
 export function fmtNum(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.0+$/, "") + "M";
@@ -64,15 +66,11 @@ export function relTime(iso: string, now: number = Date.now()): string {
   return Math.round(days / 365) + "y";
 }
 
-export function typeClass(type: string | null | undefined): string {
-  return (
-    {
-      "GTM Engineer": "t-gtm",
-      Founder: "t-founder",
-      "Content & Creative": "t-content",
-      "AI & Automation": "t-ai",
-    }[type ?? ""] ?? "t-muted"
-  );
+export function typeClass(
+  type: string | null | undefined,
+  color?: string | null,
+): string {
+  return creatorTypeClass(type, color);
 }
 
 export function initialOf(name: string): string {

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { GuardrailsSnapshot } from "@/lib/scraping/types";
+import type { PublicApifyAccount } from "@/server/scraping/apify-accounts";
 import type {
   ActorOverrideMap,
   LibrarySettingsView,
@@ -11,14 +13,19 @@ import type {
   SettingsSnapshot,
   SettingsView,
 } from "@/server/settings/types";
-import { DEFAULT_CREATOR_TYPES, DEFAULT_OUTLIER_RULES } from "@/server/settings/rules";
+import { DEFAULT_OUTLIER_RULES } from "@/server/settings/rules";
 import { AccountCard } from "./AccountCard";
+import { AgentsCard } from "./AgentsCard";
+import { ApiMcpCard } from "./ApiMcpCard";
 import { ApifyCard } from "./ApifyCard";
 import { LibraryCard } from "./LibraryCard";
+import { GuardrailsCard } from "./GuardrailsCard";
 import { OutlierRulesCard } from "./OutlierRulesCard";
 import { PlatformsCard } from "./PlatformsCard";
 import { ScheduleCard } from "./ScheduleCard";
+import { TagsCard } from "./TagsCard";
 import { SettingsRail } from "./SettingsRail";
+import { YouTubeCard } from "./YouTubeCard";
 import { SettingsIcon } from "./icons";
 import {
   applyActorConfigToPlatforms,
@@ -44,7 +51,6 @@ const DEFAULT_DRAFT: SettingsDraft = {
   includeReplies: true,
   includeReposts: false,
   outlierRules: { ...DEFAULT_OUTLIER_RULES },
-  creatorTypes: [...DEFAULT_CREATOR_TYPES],
 };
 
 export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSnapshot }) {
@@ -91,7 +97,6 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           includeReplies: draft.includeReplies,
           includeReposts: draft.includeReposts,
           outlierRules: draft.outlierRules,
-          creatorTypes: draft.creatorTypes,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as SaveSettingsResponse;
@@ -129,7 +134,6 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     setDraft({
       ...DEFAULT_DRAFT,
       outlierRules: { ...DEFAULT_OUTLIER_RULES },
-      creatorTypes: [...DEFAULT_CREATOR_TYPES],
     });
     notify("Defaults restored — click Save changes to apply");
   }
@@ -190,7 +194,8 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
         return;
       }
       applyActorConfig(data.actorConfig);
-      const label = actor === platform?.fallbackActor ? "Fallback" : "Recommended";
+      const option = platform?.actorOptions?.find((item) => item.slug === actor);
+      const label = option?.label ?? (actor === platform?.fallbackActor ? "Fallback" : "Recommended");
       notify(`${platform?.name ?? platformKey} actor set to ${actor} (${label})`);
       router.refresh();
     } catch {
@@ -212,6 +217,34 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     });
   }
 
+  function handleAccountsChange(next: PublicApifyAccount[]) {
+    setSnap((prev) => {
+      const primary = next[0];
+      const connection = primary
+        ? {
+            ...prev.connection,
+            label: primary.label,
+            status: primary.status,
+            last4: primary.last4,
+            maskedKey: primary.maskedKey,
+            hasKey: primary.hasKey,
+            budgetCapUsd: primary.budgetCapUsd ?? prev.connection.budgetCapUsd,
+          }
+        : prev.connection;
+      const capUsd = connection.budgetCapUsd;
+      return {
+        ...prev,
+        accounts: next,
+        connection,
+        apify: {
+          ...prev.apify,
+          capUsd,
+          percent: capUsd > 0 ? Math.min(100, (prev.apify.spendUsd / capUsd) * 100) : 0,
+        },
+      };
+    });
+  }
+
   function handleLibraryChange(next: LibrarySettingsView) {
     setSnap((prev) => ({
       ...prev,
@@ -220,8 +253,31 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
     }));
   }
 
+  function handleGuardrailsChange(next: GuardrailsSnapshot) {
+    setSnap((prev) => ({
+      ...prev,
+      guardrails: next,
+      settings: {
+        ...prev.settings,
+        dailyBudgetCapUsd: next.dailyBudgetCapUsd,
+        scrapingPaused: next.paused,
+        scrapingPausedAt: next.pausedAt,
+        scrapingPauseReason: next.pauseReason,
+        cacheDedupTtlHours: next.cacheDedupTtlHours,
+      },
+    }));
+  }
+
   function handleWorkspaceNameChange(name: string) {
     setSnap((prev) => ({ ...prev, workspace: { ...prev.workspace, name } }));
+  }
+
+  function handleDemoModeChange(demoMode: boolean) {
+    setSnap((prev) => ({
+      ...prev,
+      workspace: { ...prev.workspace, demoMode },
+      settings: { ...prev.settings, demoMode },
+    }));
   }
 
   return (
@@ -233,7 +289,7 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
         <div>
           <h1 className="page-title">Settings</h1>
           <p className="page-sub">
-            Configure scraping behavior, outlier rules and alerts. Saved settings apply to this
+            Configure scraping behavior, outlier rules, tags and alerts. Saved settings apply to this
             workspace immediately.
           </p>
         </div>
@@ -247,11 +303,26 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
             onSetActor={handleSetActor}
           />
           <ScheduleCard draft={draft} onChange={patchDraft} />
+          <GuardrailsCard
+            guardrails={snap.guardrails}
+            onGuardrailsChange={handleGuardrailsChange}
+            notify={notify}
+          />
           <OutlierRulesCard draft={draft} onChange={patchDraft} />
+          <TagsCard initialTags={snap.tags ?? []} notify={notify} />
           <ApifyCard
             connection={snap.connection}
+            accounts={snap.accounts}
             apify={snap.apify}
             onConnectionChange={handleConnectionChange}
+            onAccountsChange={handleAccountsChange}
+            notify={notify}
+          />
+          <YouTubeCard
+            youtube={snap.youtube}
+            onYouTubeChange={(youtube) =>
+              setSnap((prev) => ({ ...prev, youtube }))
+            }
             notify={notify}
           />
           <LibraryCard
@@ -263,14 +334,17 @@ export function SettingsView({ initialSnapshot }: { initialSnapshot: SettingsSna
           <AccountCard
             snapshot={snap}
             onWorkspaceNameChange={handleWorkspaceNameChange}
+            onDemoModeChange={handleDemoModeChange}
             notify={notify}
           />
+          <ApiMcpCard notify={notify} />
+          <AgentsCard notify={notify} />
 
           <div className="save-bar" id="settings-save-bar">
             <span className="sb-text">
               {unsaved ? (
                 <>
-                  <b>Unsaved changes</b> · schedule, outlier rules and creator types not saved yet
+                  <b>Unsaved changes</b> · schedule and outlier rules not saved yet
                 </>
               ) : (
                 <>

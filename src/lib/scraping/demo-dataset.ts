@@ -1,5 +1,10 @@
 import type { Platform } from "@/lib/adapters/registry";
 import type { ScrapeTarget } from "./run-plan";
+import {
+  demoAvatarPlaceholder,
+  demoThumbnailPlaceholder,
+  safeDemoImageUrl,
+} from "./demo-placeholders";
 
 export interface DemoDatasetParams {
   platform: Platform;
@@ -140,7 +145,8 @@ export function buildDemoDatasetItems(params: DemoDatasetParams): Record<string,
           : Math.max(120, Math.round((target.followers || 1000) * 0.04));
       const counters = makeCounters(platform, base, multiplier, rng);
       const name = target.name || handle;
-      const avatar = target.avatarUrl ?? undefined;
+      const avatar = safeDemoImageUrl(target.avatarUrl, demoAvatarPlaceholder(platform, handle));
+      const thumbnail = demoThumbnailPlaceholder(platform, handle, `${postId}:${i}`);
 
       if (platform === "x") {
         items.push({
@@ -195,6 +201,24 @@ export function buildDemoDatasetItems(params: DemoDatasetParams): Record<string,
           type: isReel ? "Video" : "Image",
           displayUrl: avatar,
         });
+      } else if (platform === "substack") {
+        items.push({
+          id: postId,
+          guid: postId,
+          handle,
+          publicationName: name,
+          title: `${TEXT_TEMPLATES[Math.floor(rng() * TEXT_TEMPLATES.length)].slice(0, 64)}`,
+          subtitle: text,
+          excerpt: text,
+          readerText: text,
+          author: name,
+          url: `https://${handle}.substack.com/p/${postId}`,
+          publishedAt: postedAt.toISOString(),
+          imageUrl: thumbnail,
+          readingTimeMinutes: 3,
+          feedUrl: `https://${handle}.substack.com/feed`,
+          profileUrl: `https://${handle}.substack.com`,
+        });
       } else {
         items.push({
           id: postId,
@@ -210,7 +234,7 @@ export function buildDemoDatasetItems(params: DemoDatasetParams): Record<string,
           viewCount: counters.views,
           likes: counters.likes,
           comments: counters.comments,
-          thumbnailUrl: avatar,
+          thumbnailUrl: thumbnail,
           videoUrl: `https://www.youtube.com/watch?v=${postId}`,
         });
       }

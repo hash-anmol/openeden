@@ -125,7 +125,7 @@ describe("scrape run pipeline (demo mode)", () => {
     expect(finished!.postsByPlatform).toEqual({ x: 4 });
     expect(finished!.creators).toBe(2);
     expect(finished!.costUsd).toBeCloseTo(0.02, 6);
-    expect(finished!.reservedUsd).toBeCloseTo(0.02, 6);
+    expect(finished!.reservedUsd).toBeCloseTo(0.03, 6);
     expect(finished!.contributedCount).toBe(4);
     expect(finished!.error).toBeNull();
     expect(finished!.startedAt).not.toBeNull();

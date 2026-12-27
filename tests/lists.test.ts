@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, notInArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { creators, lists, listPosts, posts, savedPosts } from "@/db/schema";
+import { creators, lists, listPosts, postScores, posts, savedPosts } from "@/db/schema";
 import {
   addListItem,
   addSavedPost,
@@ -131,7 +131,12 @@ describe("lists service", () => {
 
   it("adds and removes list items with kind and existence validation", async () => {
     const suffix = uniqueSuffix();
-    const [post] = await db.select({ id: posts.id }).from(posts).limit(1);
+    const [post] = await db
+      .select({ id: posts.id })
+      .from(posts)
+      .innerJoin(postScores, eq(postScores.postId, posts.id))
+      .where(sql`${postScores.multiple} is not null`)
+      .limit(1);
     const [creator] = await db.select({ id: creators.id }).from(creators).limit(1);
     expect(post).toBeDefined();
     expect(creator).toBeDefined();

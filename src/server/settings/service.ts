@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { decryptSecret, encryptSecret, maskSecret } from "@/lib/crypto";
@@ -8,12 +8,16 @@ import {
   isPlatformOn,
   mergeActorOverrides,
   normalizeActorOverrides,
+  normalizeScrapeCaps,
   resolvePlatformActor,
   type ActorOverrides,
 } from "@/lib/scraping/run-plan";
 import { nextDailyRunAt } from "@/lib/scraping/time";
+import { getScrapingGuardrails } from "@/server/scraping/guardrails";
+import { listPublicApifyAccounts } from "@/server/scraping/apify-accounts";
 import { budgetWindow } from "@/lib/scraping/budget-math";
 import { recomputeWorkspaceScores } from "@/lib/scoring-db";
+import { listWorkspaceTagsWithUsage } from "@/server/tags/load";
 import {
   providerConnections,
   workspaceSettings,
@@ -30,7 +34,10 @@ import {
   validateActorConfigPatch,
   validateApifyTokenFormat,
   validateBudgetCap,
+  validateCacheDedupTtlHours,
   validateCreatorTypes,
+  validateDailyBudgetCap,
+  validateScrapingPauseReason,
   validateDailyTime,
   validateMaxPostsPerRun,
   validateOutlierRulesPatch,
@@ -40,6 +47,7 @@ import {
   type ActorConfigPatchInput,
 } from "./rules";
 import type { OutlierRules } from "@/lib/scoring";
+import { getPublicYouTubeSettings } from "@/server/youtube/settings";
 import type {
   ApifyTestResponse,
   ActorOverrideMap,
@@ -94,6 +102,7 @@ export async function ensureWorkspaceConnection(workspaceId: string): Promise<En
     .where(
       and(eq(providerConnections.workspaceId, workspaceId), eq(providerConnections.provider, "apify")),
     )
+    .orderBy(asc(providerConnections.priority), asc(providerConnections.createdAt), asc(providerConnections.id))
     .limit(1);
   if (!connection) {
     const demo = settings.demoMode || isDemoMode();
@@ -120,6 +129,7 @@ export async function ensureWorkspaceConnection(workspaceId: string): Promise<En
           eq(providerConnections.provider, "apify"),
         ),
       )
+      .orderBy(asc(providerConnections.priority), asc(providerConnections.createdAt), asc(providerConnections.id))
       .limit(1);
   }
   if (!connection) throw new Error("Could not load provider connection");
@@ -135,7 +145,7 @@ export function toPublicConnection(row: ProviderConnectionRow): PublicSettingsCo
     last4: row.last4,
     maskedKey: maskSecret(row.last4),
     hasKey: Boolean(row.secretCiphertext),
-    budgetCapUsd: Number(row.budgetCapUsd),
+    budgetCapUsd: Number(row.budgetCapUsd ?? 5),
     testedAt: row.testedAt ? row.testedAt.toISOString() : null,
     actorConfig: normalizeActorOverrides(row.actorConfig),
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
@@ -155,6 +165,15 @@ function buildSettingsView(row: WorkspaceSettingsRow, capUsd?: number): Settings
     creatorTypes: readCreatorTypes(row.creatorTypes),
     contributorOptIn: row.contributorOptIn,
     demoMode: row.demoMode,
+    scrapeCaps: normalizeScrapeCaps(row.scrapeCaps),
+    dailyBudgetCapUsd:
+      row.dailyBudgetCapUsd === null || row.dailyBudgetCapUsd === undefined
+        ? null
+        : Number(row.dailyBudgetCapUsd),
+    scrapingPaused: row.scrapingPaused,
+    scrapingPausedAt: row.scrapingPausedAt ? row.scrapingPausedAt.toISOString() : null,
+    scrapingPauseReason: row.scrapingPauseReason ?? null,
+    cacheDedupTtlHours: row.cacheDedupTtlHours,
   };
 }
 
@@ -183,6 +202,10 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
     lastRunRes,
     usageRes,
     library,
+    youtube,
+    guardrails,
+    accounts,
+    tags,
   ] = await Promise.all([
     pool.query(
       "select platform, count(*)::int as n from creator_platform_accounts group by platform",
@@ -217,6 +240,10 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       [input.workspaceId, start.toISOString(), end.toISOString()],
     ),
     getLibrarySettings(input.workspaceId, settingsRow.contributorOptIn),
+    getPublicYouTubeSettings(input.workspaceId),
+    getScrapingGuardrails(input.workspaceId, now),
+    listPublicApifyAccounts(input.workspaceId, { now }),
+    listWorkspaceTagsWithUsage(input.workspaceId),
   ]);
 
   const accountsByPlatform = new Map<string, number>();
@@ -252,6 +279,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       actor,
       primaryActor: meta.actor,
       fallbackActor: meta.fallback,
+      actorOptions: meta.actorOptions,
       enabled: isPlatformOn(platform, overrides),
       price: meta.price,
       unit: meta.unit,
@@ -268,6 +296,7 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
 
   return {
     fetchedAt: now.toISOString(),
+    instanceDemoMode: isDemoMode(),
     user: input.user,
     workspace: {
       id: input.workspaceId,
@@ -277,10 +306,14 @@ export async function getSettingsSnapshot(input: SettingsSnapshotInput): Promise
       demoMode: settingsRow.demoMode,
     },
     settings: buildSettingsView(settingsRow, capUsd),
+    tags,
     platforms,
     connection: toPublicConnection(connectionRow),
+    accounts,
+    youtube,
     apify: { spendUsd, capUsd, percent },
     library,
+    guardrails,
     stats: {
       trackedCreators,
       enabledPlatforms: platforms.filter((p) => p.enabled).map((p) => p.key as Platform),
@@ -336,6 +369,12 @@ export interface UpdateWorkspaceSettingsInput {
     includeReposts?: boolean;
     outlierRules?: unknown;
     creatorTypes?: unknown;
+    demoMode?: boolean;
+    scrapeCaps?: unknown;
+    dailyBudgetCapUsd?: unknown;
+    scrapingPaused?: unknown;
+    scrapingPauseReason?: unknown;
+    cacheDedupTtlHours?: unknown;
   };
 }
 
@@ -415,6 +454,51 @@ export async function updateWorkspaceSettings(
   if (patch.creatorTypes !== undefined) {
     updates.creatorTypes = validateCreatorTypes(patch.creatorTypes);
   }
+  if (patch.demoMode !== undefined) {
+    if (typeof patch.demoMode !== "boolean") {
+      throw new SettingsValidationError("demoMode must be a boolean.");
+    }
+    updates.demoMode = patch.demoMode;
+  }
+  if (patch.scrapeCaps !== undefined) {
+    if (!patch.scrapeCaps || typeof patch.scrapeCaps !== "object" || Array.isArray(patch.scrapeCaps)) {
+      throw new SettingsValidationError("Scrape caps must be an object.");
+    }
+    updates.scrapeCaps = normalizeScrapeCaps(patch.scrapeCaps);
+  }
+  if (patch.dailyBudgetCapUsd !== undefined) {
+    const cap = validateDailyBudgetCap(patch.dailyBudgetCapUsd);
+    updates.dailyBudgetCapUsd = cap === null ? null : cap.toFixed(4);
+  }
+  if (patch.cacheDedupTtlHours !== undefined) {
+    updates.cacheDedupTtlHours = validateCacheDedupTtlHours(patch.cacheDedupTtlHours);
+  }
+  if (patch.scrapingPauseReason !== undefined) {
+    const reason = validateScrapingPauseReason(patch.scrapingPauseReason);
+    if (patch.scrapingPaused === undefined) {
+      updates.scrapingPauseReason = reason;
+    }
+  }
+  if (patch.scrapingPaused !== undefined) {
+    if (typeof patch.scrapingPaused !== "boolean") {
+      throw new SettingsValidationError("scrapingPaused must be a boolean.");
+    }
+    if (patch.scrapingPaused) {
+      updates.scrapingPaused = true;
+      updates.scrapingPausedAt = currentRow.scrapingPaused
+        ? currentRow.scrapingPausedAt ?? now
+        : now;
+      if (patch.scrapingPauseReason !== undefined) {
+        updates.scrapingPauseReason = validateScrapingPauseReason(patch.scrapingPauseReason);
+      } else if (!currentRow.scrapingPaused) {
+        updates.scrapingPauseReason = "Paused from Settings → Scraping";
+      }
+    } else {
+      updates.scrapingPaused = false;
+      updates.scrapingPausedAt = null;
+      updates.scrapingPauseReason = null;
+    }
+  }
 
   const hasSettingsUpdate = Object.keys(updates).length > 0;
   if (!hasSettingsUpdate && nextWorkspaceName === undefined) {
@@ -435,6 +519,22 @@ export async function updateWorkspaceSettings(
         .update(workspaceSettings)
         .set(updates)
         .where(eq(workspaceSettings.workspaceId, workspaceId));
+    }
+    if (patch.demoMode !== undefined) {
+      await tx
+        .update(providerConnections)
+        .set({
+          status: patch.demoMode
+            ? sql`case when ${providerConnections.status} in ('invalid', 'exhausted', 'cooldown', 'disabled') then ${providerConnections.status} else 'demo' end`
+            : sql`case when ${providerConnections.status} = 'demo' then 'active' else ${providerConnections.status} end`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(providerConnections.workspaceId, workspaceId),
+            eq(providerConnections.provider, "apify"),
+          ),
+        );
     }
   });
 
@@ -629,7 +729,12 @@ export async function testApifyConnection(input: {
     const nextStatus = result.ok
       ? demo || connection.status === "demo"
         ? "demo"
-        : "connected"
+        : connection.status === "cooldown" ||
+            connection.status === "exhausted" ||
+            connection.status === "disabled" ||
+            connection.status === "active"
+          ? "active"
+          : "connected"
       : connection.status === "demo"
         ? "demo"
         : "invalid";
@@ -638,6 +743,10 @@ export async function testApifyConnection(input: {
       .set({
         status: nextStatus,
         testedAt: result.ok ? now : connection.testedAt,
+        enabled: result.ok ? true : connection.enabled,
+        cooldownUntil: result.ok ? null : connection.cooldownUntil,
+        lastError: result.ok ? null : connection.lastError,
+        lastErrorAt: result.ok ? null : connection.lastErrorAt,
         updatedAt: now,
       })
       .where(eq(providerConnections.id, connection.id));
@@ -703,6 +812,10 @@ export async function replaceApifyConnection(input: {
     updates.last4 = encrypted.last4;
     updates.status = demo ? "demo" : "connected";
     updates.testedAt = now;
+    updates.enabled = true;
+    updates.cooldownUntil = null;
+    updates.lastError = null;
+    updates.lastErrorAt = null;
   }
   if (cap !== null) {
     updates.budgetCapUsd = cap.toFixed(4);

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -15,8 +16,18 @@ import type {
   ListDetailView,
   ListPostView,
 } from "@/server/lists/types";
+import { resolveMediaDisplayUrl } from "@/lib/media/urls";
+import { SafeImage } from "@/components/discover/SafeImage";
+import { UserNoteEditor } from "@/components/discover/UserNoteEditor";
 import { LIcon } from "./icons";
 import { ModalShell } from "./ModalShell";
+import { AgentSendButton } from "@/components/agents/AgentSendButton";
+import { listAgentContext } from "@/lib/agents/context";
+import {
+  ExploreHeader,
+  ExploreSearchRow,
+} from "@/components/explore/ExploreTabs";
+import { useMasonryColumns } from "@/components/explore/useMasonryColumns";
 import {
   fmtDate,
   fmtInt,
@@ -87,9 +98,10 @@ function sortPosts(posts: ListPostView[], sort: ListSort): ListPostView[] {
   return sorted;
 }
 
-function splitColumns(posts: ListPostView[]): ListPostView[][] {
-  const columns: ListPostView[][] = [[], [], [], []];
-  const heights = [0, 0, 0, 0];
+function splitColumns(posts: ListPostView[], columnCount = 4): ListPostView[][] {
+  const count = Math.max(1, Math.floor(columnCount));
+  const columns: ListPostView[][] = Array.from({ length: count }, () => []);
+  const heights = Array.from({ length: count }, () => 0);
   for (const post of posts) {
     const lines = Math.min(post.media ? 4 : 7, Math.ceil((post.text || "").length / 38));
     const height =
@@ -113,11 +125,21 @@ function Avatar({
   name: string;
   size?: "sm" | "md" | "lg";
 }) {
+  const [failed, setFailed] = useState(false);
   const className =
     size === "sm" ? "avatar sm" : size === "lg" ? "avatar lg" : "avatar";
-  if (url) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img className={className} src={url} alt="" loading="lazy" />;
+  const resolved = resolveMediaDisplayUrl(url);
+  if (resolved && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        className={className}
+        src={resolved}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    );
   }
   return <span className={`${className} avatar-fallback`}>{initialOf(name)}</span>;
 }
@@ -178,8 +200,7 @@ function PostCard({
         </Link>
         {post.media ? (
           <div className="post-media">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={post.media.src} alt="" loading="lazy" />
+            <SafeImage src={post.media.src} alt="" loading="lazy" />
             {post.media.type === "video" ? (
               <>
                 <div className="media-pill">{mediaLabel(post.media.type)}</div>
@@ -195,12 +216,15 @@ function PostCard({
         <div className="post-foot">
           <span className="metric">
             <LIcon name="heart" size={15} /> {fmtNum(post.likes)}
+            <span className="metric-label">likes</span>
           </span>
           <span className="metric">
             <LIcon name="reply" size={15} /> {fmtNum(post.replies)}
+            <span className="metric-label">comments</span>
           </span>
           <span className="metric">
             <LIcon name="eye" size={15} /> {fmtNum(post.views)}
+            <span className="metric-label">views</span>
           </span>
           <span className="badges">
             {showRatio ? (
@@ -213,6 +237,14 @@ function PostCard({
             ) : null}
           </span>
         </div>
+        <UserNoteEditor
+          postId={post.id}
+          initialNote={post.userNote}
+          variant="list"
+          listId={listId}
+          idPrefix={`list-note-${listId}-${post.id}`}
+          compact
+        />
       </article>
       <button
         className="btn xs remove-btn"
@@ -276,6 +308,14 @@ function PostsTable({
                       >
                         {truncateText(post.text, 160)}
                       </Link>
+                      <UserNoteEditor
+                        postId={post.id}
+                        initialNote={post.userNote}
+                        variant="list"
+                        listId={listId}
+                        idPrefix={`list-note-row-${listId}-${post.id}`}
+                        compact
+                      />
                     </div>
                   </td>
                   <td>
@@ -441,6 +481,8 @@ export function ListDetailScreen({
   const [sort, setSort] = useState<ListSort>("outlier");
   const [layout, setLayout] = useState<ListLayout>("grid");
   const [sortOpen, setSortOpen] = useState(false);
+  const [itemQuery, setItemQuery] = useState("");
+  const columnCount = useMasonryColumns();
   const sortWrapRef = useRef<HTMLDivElement | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [creatorQuery, setCreatorQuery] = useState("");
@@ -481,8 +523,30 @@ export function ListDetailScreen({
   }
 
   const isSaved = list.id === "saved";
+  const itemQueryNormalized = itemQuery.trim().toLowerCase();
   const sortedPosts = sortPosts(list.posts, sort);
-  const columns = splitColumns(sortedPosts);
+  const visiblePosts = useMemo(() => {
+    if (!itemQueryNormalized) return sortedPosts;
+    return sortedPosts.filter((post) =>
+      [post.text, post.creatorName, post.handle ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(itemQueryNormalized),
+    );
+  }, [sortedPosts, itemQueryNormalized]);
+  const columns = useMemo(
+    () => splitColumns(visiblePosts, columnCount),
+    [visiblePosts, columnCount],
+  );
+  const visibleCreators = useMemo(() => {
+    if (!itemQueryNormalized) return list.creators;
+    return list.creators.filter((creator) =>
+      [creator.name, creator.handle, creator.type, creator.bio]
+        .join(" ")
+        .toLowerCase()
+        .includes(itemQueryNormalized),
+    );
+  }, [list.creators, itemQueryNormalized]);
   const inListIds = new Set(list.creators.map((creator) => creator.id));
   const query = creatorQuery.trim().toLowerCase();
   const filteredCreators = allCreators.filter((creator) => {
@@ -634,6 +698,14 @@ export function ListDetailScreen({
           </p>
         </div>
         <div className="page-head-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <AgentSendButton
+            id="list-send-agent"
+            className="btn"
+            context={listAgentContext({
+              listId: list.id,
+              listName: list.name,
+            })}
+          />
           {list.kind === "creators" ? (
             <button
               className="btn"
@@ -672,7 +744,10 @@ export function ListDetailScreen({
           className={`tab-btn ${tab === "posts" ? "active" : ""}`}
           type="button"
           id="list-tab-posts"
-          onClick={() => setTab("posts")}
+          onClick={() => {
+            setTab("posts");
+            setSortOpen(false);
+          }}
         >
           <LIcon name="list" size={15} /> Posts <span className="tab-n">{list.posts.length}</span>
         </button>
@@ -680,82 +755,123 @@ export function ListDetailScreen({
           className={`tab-btn ${tab === "creators" ? "active" : ""}`}
           type="button"
           id="list-tab-creators"
-          onClick={() => setTab("creators")}
+          onClick={() => {
+            setTab("creators");
+            setSortOpen(false);
+          }}
         >
           <LIcon name="users" size={15} /> Creators{" "}
           <span className="tab-n">{list.creators.length}</span>
         </button>
-        <div className="tabs-right">
-          {tab === "posts" ? (
-            <>
-              <div className="menu-wrap" ref={sortWrapRef}>
-                <button
-                  className="sort-chip"
-                  type="button"
-                  id="list-sort-chip"
-                  style={{ height: 34 }}
-                  aria-haspopup="menu"
-                  aria-expanded={sortOpen}
-                  onClick={() => setSortOpen((open) => !open)}
-                >
-                  Sort: <b>{SORT_LABELS[sort]}</b> <LIcon name="chevronDown" size={14} />
-                </button>
-                {sortOpen ? (
-                  <div className="menu right" role="menu">
-                    <div className="menu-label">Sort posts by</div>
-                    {(Object.keys(SORT_LABELS) as ListSort[]).map((key) => (
-                      <button
-                        key={key}
-                        className={`menu-item ${sort === key ? "active" : ""}`}
-                        type="button"
-                        id={`list-sort-${key}`}
-                        role="menuitemradio"
-                        aria-checked={sort === key}
-                        onClick={() => {
-                          setSort(key);
-                          setSortOpen(false);
-                        }}
-                      >
-                        {SORT_LABELS[key]}
-                        {sort === key ? (
-                          <span className="mi-check">
-                            <LIcon name="check" size={15} />
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <div className="seg" id="list-layout">
-                <button
-                  className={layout === "grid" ? "active" : ""}
-                  type="button"
-                  id="list-layout-grid"
-                  title="Card grid"
-                  aria-label="Card grid"
-                  onClick={() => setLayout("grid")}
-                >
-                  <LIcon name="grid" size={15} />
-                </button>
-                <button
-                  className={layout === "list" ? "active" : ""}
-                  type="button"
-                  id="list-layout-list"
-                  title="Sortable list"
-                  aria-label="List layout"
-                  onClick={() => setLayout("list")}
-                >
-                  <LIcon name="list" size={15} />
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
       </div>
 
+      <ExploreHeader id="list-detail-header">
+        <ExploreSearchRow>
+          <div className="search-wrap">
+            <span className="search-ico">
+              <LIcon name="search" size={21} />
+            </span>
+            <input
+              className="search-input"
+              id="list-search"
+              value={itemQuery}
+              onChange={(event) => setItemQuery(event.target.value)}
+              placeholder={
+                tab === "posts"
+                  ? "Search posts in this list…"
+                  : "Search creators in this list…"
+              }
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={
+                tab === "posts" ? "Search posts in this list" : "Search creators in this list"
+              }
+            />
+            {itemQuery ? (
+              <button
+                type="button"
+                className="search-clear"
+                id="list-search-clear"
+                title="Clear search"
+                aria-label="Clear list search"
+                onClick={() => setItemQuery("")}
+              >
+                <LIcon name="x" size={12} />
+              </button>
+            ) : null}
+            {tab === "posts" ? (
+              <>
+                <span className="search-divider" />
+                <div className="menu-wrap" ref={sortWrapRef}>
+                  <button
+                    className={`platform-btn filter-trigger ${sortOpen ? "active" : ""}`.trim()}
+                    type="button"
+                    id="list-sort-chip"
+                    aria-haspopup="menu"
+                    aria-expanded={sortOpen}
+                    onClick={() => setSortOpen((open) => !open)}
+                  >
+                    Sort: <b>{SORT_LABELS[sort]}</b> <LIcon name="chevronDown" size={13} />
+                  </button>
+                  {sortOpen ? (
+                    <div className="menu right" role="menu">
+                      <div className="menu-label">Sort posts by</div>
+                      {(Object.keys(SORT_LABELS) as ListSort[]).map((key) => (
+                        <button
+                          key={key}
+                          className={`menu-item ${sort === key ? "active" : ""}`}
+                          type="button"
+                          id={`list-sort-${key}`}
+                          role="menuitemradio"
+                          aria-checked={sort === key}
+                          onClick={() => {
+                            setSort(key);
+                            setSortOpen(false);
+                          }}
+                        >
+                          {SORT_LABELS[key]}
+                          {sort === key ? (
+                            <span className="mi-check">
+                              <LIcon name="check" size={15} />
+                            </span>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <div className="seg" id="list-layout" role="group" aria-label="Layout">
+                  <button
+                    className={layout === "grid" ? "active" : ""}
+                    type="button"
+                    id="list-layout-grid"
+                    title="Grid view"
+                    aria-label="Grid view"
+                    aria-pressed={layout === "grid"}
+                    onClick={() => setLayout("grid")}
+                  >
+                    <LIcon name="grid" size={15} />
+                  </button>
+                  <button
+                    className={layout === "list" ? "active" : ""}
+                    type="button"
+                    id="list-layout-list"
+                    title="Table view"
+                    aria-label="Table view"
+                    aria-pressed={layout === "list"}
+                    onClick={() => setLayout("list")}
+                  >
+                    <LIcon name="list" size={15} />
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </ExploreSearchRow>
+      </ExploreHeader>
+
       {tab === "posts" ? (
-        sortedPosts.length === 0 ? (
+        list.posts.length === 0 ? (
           <div className="empty-state">
             <LIcon name="bookmark" size={30} />
             <h3>No posts in this list yet</h3>
@@ -766,16 +882,34 @@ export function ListDetailScreen({
               </Link>
             </div>
           </div>
+        ) : visiblePosts.length === 0 ? (
+          <div className="empty-state" id="list-posts-empty-filtered">
+            <LIcon name="search" size={30} />
+            <h3>No posts match</h3>
+            <p>Try a different search term.</p>
+            <button
+              className="btn sm"
+              type="button"
+              style={{ marginTop: 12 }}
+              onClick={() => setItemQuery("")}
+            >
+              Clear search
+            </button>
+          </div>
         ) : layout === "list" ? (
           <PostsTable
-            posts={sortedPosts}
+            posts={visiblePosts}
             listId={list.id}
             listName={list.name}
             onRemove={removePost}
             busy={busy}
           />
         ) : (
-          <div className="masonry">
+          <div
+            className="masonry"
+            data-columns={columnCount}
+            style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
+          >
             {columns.map((column, index) => (
               <div className="m-col" key={index}>
                 {column.map((post) => (
@@ -808,9 +942,23 @@ export function ListDetailScreen({
             ) : null}
           </div>
         </div>
+      ) : visibleCreators.length === 0 ? (
+        <div className="empty-state" id="list-creators-empty-filtered">
+          <LIcon name="search" size={30} />
+          <h3>No creators match</h3>
+          <p>Try a different search term.</p>
+          <button
+            className="btn sm"
+            type="button"
+            style={{ marginTop: 12 }}
+            onClick={() => setItemQuery("")}
+          >
+            Clear search
+          </button>
+        </div>
       ) : (
         <div className="creator-grid">
-          {list.creators.map((creator) => (
+          {visibleCreators.map((creator) => (
             <CreatorCard
               key={creator.id}
               creator={creator}

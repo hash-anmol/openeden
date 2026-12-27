@@ -14,7 +14,6 @@ export function draftFromSettings(settings: SettingsView): SettingsDraft {
     includeReplies: settings.includeReplies,
     includeReposts: settings.includeReposts,
     outlierRules: { ...settings.outlierRules },
-    creatorTypes: [...settings.creatorTypes],
   };
 }
 
@@ -102,7 +101,14 @@ export function applyActorConfigToPlatforms(
 ): SettingsPlatformView[] {
   return platforms.map((platform) => {
     const entry = actorConfig[platform.key];
-    const actor = entry?.actor === platform.fallbackActor ? platform.fallbackActor : platform.primaryActor;
+    const knownSlugs = new Set([
+      platform.primaryActor,
+      platform.fallbackActor,
+      ...(platform.actorOptions ?? []).map((option) => option.slug),
+    ]);
+    const requested = entry?.actor;
+    const actor =
+      requested && knownSlugs.has(requested) ? requested : platform.primaryActor;
     const enabled = entry?.enabled !== false;
     return { ...platform, actor, enabled };
   });
@@ -110,7 +116,12 @@ export function applyActorConfigToPlatforms(
 
 export function connectionPill(status: string): { label: string; className: string } {
   if (status === "demo") return { label: "Demo key", className: "pill green" };
-  if (status === "connected") return { label: "Connected · encrypted", className: "pill green" };
+  if (status === "connected" || status === "active") {
+    return { label: "Connected · encrypted", className: "pill green" };
+  }
+  if (status === "cooldown") return { label: "Cooling down", className: "pill amber" };
+  if (status === "exhausted") return { label: "Budget exhausted", className: "pill amber" };
+  if (status === "disabled") return { label: "Disabled", className: "pill gray" };
   if (status === "invalid") return { label: "Invalid key", className: "pill amber" };
   return { label: status || "Not connected", className: "pill gray" };
 }

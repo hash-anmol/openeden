@@ -1,4 +1,15 @@
 import { formatMultiple } from "@/lib/scoring";
+import { platformDisplayName } from "@/lib/adapters/registry";
+import { formatYouTubeDisplayUrl } from "@/lib/youtube/video";
+import {
+  TAG_COLORS,
+  isTagColor,
+  tagColorClass as paletteColorClass,
+  type TagColor,
+} from "@/lib/tags";
+import type { DiscoverMedia, DiscoverMediaItem } from "@/lib/discover/types";
+
+export { resolveMediaDisplayUrl } from "@/lib/media/urls";
 
 export function formatNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -105,19 +116,46 @@ export function snapshotDateLabel(iso: string | Date): string {
   });
 }
 
-export function creatorTypeClass(type: string | null | undefined): string {
-  switch (type) {
-    case "GTM Engineer":
-      return "t-gtm";
-    case "Founder":
-      return "t-founder";
-    case "Content & Creative":
-      return "t-content";
-    case "AI & Automation":
-      return "t-ai";
-    default:
-      return "t-muted";
+export const LEGACY_CREATOR_TYPE_COLORS: Record<string, TagColor> = {
+  "gtm engineer": "green",
+  founder: "amber",
+  "content & creative": "blue",
+  "ai & automation": "purple",
+};
+
+const LEGACY_CREATOR_TYPE_CLASSES: Record<string, string> = {
+  "gtm engineer": "t-gtm",
+  founder: "t-founder",
+  "content & creative": "t-content",
+  "ai & automation": "t-ai",
+};
+
+export { paletteColorClass as tagColorClass, TAG_COLORS };
+
+export function legacyCreatorTypeClass(type: string | null | undefined): string {
+  const key = (type ?? "").trim().toLowerCase();
+  return LEGACY_CREATOR_TYPE_CLASSES[key] ?? "t-muted";
+}
+
+export function legacyCreatorTypeColor(type: string | null | undefined): TagColor | null {
+  const key = (type ?? "").trim().toLowerCase();
+  return LEGACY_CREATOR_TYPE_COLORS[key] ?? null;
+}
+
+export function creatorTypeClass(
+  type: string | null | undefined,
+  color?: string | null,
+): string {
+  if (typeof color === "string" && color.trim()) {
+    return paletteColorClass(color.trim().toLowerCase());
   }
+  const trimmed = (type ?? "").trim();
+  if (!trimmed) return "t-muted";
+  const key = trimmed.toLowerCase();
+  if (isTagColor(key)) return paletteColorClass(key);
+  const legacyColor = LEGACY_CREATOR_TYPE_COLORS[key];
+  if (legacyColor) return LEGACY_CREATOR_TYPE_CLASSES[key] ?? paletteColorClass(legacyColor);
+  return "t-muted";
 }
 
 export interface TextSegment {
@@ -143,14 +181,79 @@ export function linkifySegments(text: string): TextSegment[] {
   return segments;
 }
 
-export function mediaSummary(
-  media: unknown,
-): { type: string; src: string } | null {
+export function mediaSummary(media: unknown): DiscoverMedia | null {
   if (!media || typeof media !== "object") return null;
   const record = media as Record<string, unknown>;
   if (typeof record.src !== "string" || !record.src) return null;
-  return {
+  const summary: DiscoverMedia = {
     type: typeof record.type === "string" ? record.type : "image",
     src: record.src,
   };
+  if (typeof record.url === "string" && record.url.trim()) {
+    summary.url = record.url.trim();
+  }
+  if (typeof record.thumbnailUrl === "string" && record.thumbnailUrl.trim()) {
+    summary.thumbnailUrl = record.thumbnailUrl.trim();
+  }
+  if (Array.isArray(record.items)) {
+    const items: DiscoverMediaItem[] = [];
+    for (const entry of record.items) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      const src = typeof item.src === "string" ? item.src.trim() : "";
+      if (!src) continue;
+      const normalized: DiscoverMediaItem = { src };
+      if (typeof item.type === "string" && item.type.trim()) normalized.type = item.type.trim();
+      if (typeof item.url === "string" && item.url.trim()) normalized.url = item.url.trim();
+      if (typeof item.thumbnailUrl === "string" && item.thumbnailUrl.trim()) {
+        normalized.thumbnailUrl = item.thumbnailUrl.trim();
+      }
+      items.push(normalized);
+    }
+    if (items.length) summary.items = items;
+  }
+  if (typeof record.variant === "string" && record.variant.trim()) {
+    summary.variant = record.variant.trim();
+  }
+  if (
+    typeof record.pageCount === "number" &&
+    Number.isFinite(record.pageCount) &&
+    record.pageCount > 0
+  ) {
+    summary.pageCount = Math.floor(record.pageCount);
+  }
+  return summary;
+}
+
+export function platformTooltip(platform: string | null | undefined): string {
+  const normalized = (platform ?? "").trim().toLowerCase();
+  if (!normalized) return "Unknown platform";
+  return platformDisplayName(normalized);
+}
+
+/**
+ * Normalizes post URLs for display: youtu.be/{id} for YouTube videos, x.com
+ * for X/Twitter, and host-stripped URLs for other platforms.
+ */
+export function formatPostDisplayUrl(
+  url: string | null | undefined,
+  platform?: string | null,
+): string | null {
+  const raw = (url ?? "").trim();
+  if (!raw) return null;
+  const normalizedPlatform = (platform ?? "").trim().toLowerCase();
+  if (normalizedPlatform === "youtube" || /(?:youtube\.com|youtu\.be)/i.test(raw)) {
+    return formatYouTubeDisplayUrl(raw) ?? "youtube.com";
+  }
+  let cleaned = raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/^m\./i, "");
+  if (
+    normalizedPlatform === "x" ||
+    /^(?:x|twitter)\.com(?:\/|$)/i.test(cleaned)
+  ) {
+    cleaned = cleaned.replace(/^(?:x|twitter)\.com/i, "x.com");
+  }
+  return cleaned || null;
 }

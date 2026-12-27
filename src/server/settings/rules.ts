@@ -1,6 +1,12 @@
 import { DEFAULT_RULES, type OutlierRules } from "@/lib/scoring";
-import { PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
+import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import type { ActorOverride, ActorOverrideMap } from "./types";
+import {
+  MAX_CACHE_DEDUP_TTL_HOURS,
+  MAX_DAILY_BUDGET_CAP_USD,
+  MIN_CACHE_DEDUP_TTL_HOURS,
+  MIN_DAILY_BUDGET_CAP_USD,
+} from "@/lib/scraping/constants";
 
 export class SettingsValidationError extends Error {
   readonly code = "VALIDATION_ERROR";
@@ -319,9 +325,9 @@ export function validateActorConfigPatch(
     const next: ActorOverride = { ...merged[platform] };
     if (entry.actor !== undefined) {
       const actor = typeof entry.actor === "string" ? entry.actor.trim() : "";
-      if (actor !== meta.actor && actor !== meta.fallback) {
+      if (!isSupportedPlatformActor(platform, actor)) {
         throw new SettingsValidationError(
-          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback).`,
+          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback), or a supported value actor.`,
         );
       }
       next.actor = actor;
@@ -335,4 +341,44 @@ export function validateActorConfigPatch(
     merged[platform] = next;
   }
   return merged;
+}
+
+export function validateDailyBudgetCap(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new SettingsValidationError("Daily budget cap must be a number or null to disable.");
+  }
+  if (value < MIN_DAILY_BUDGET_CAP_USD || value > MAX_DAILY_BUDGET_CAP_USD) {
+    throw new SettingsValidationError(
+      `Daily budget cap must be between $${MIN_DAILY_BUDGET_CAP_USD} and $${MAX_DAILY_BUDGET_CAP_USD}.`,
+    );
+  }
+  return Math.round(value * 100) / 100;
+}
+
+export function validateCacheDedupTtlHours(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new SettingsValidationError("Cache dedup TTL must be a whole number of hours.");
+  }
+  if (value < MIN_CACHE_DEDUP_TTL_HOURS || value > MAX_CACHE_DEDUP_TTL_HOURS) {
+    throw new SettingsValidationError(
+      `Cache dedup TTL must be between ${MIN_CACHE_DEDUP_TTL_HOURS} and ${MAX_CACHE_DEDUP_TTL_HOURS} hours.`,
+    );
+  }
+  return value;
+}
+
+export function validateScrapingPauseReason(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") {
+    throw new SettingsValidationError("Pause reason must be text.");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > 200) {
+    throw new SettingsValidationError("Pause reason must be 200 characters or fewer.");
+  }
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new SettingsValidationError("Pause reason cannot contain control characters.");
+  }
+  return trimmed || null;
 }

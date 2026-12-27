@@ -59,7 +59,11 @@ export interface NormalizedMedia {
   url?: string | null;
   thumbnailUrl?: string | null;
   items: NormalizedMediaItem[];
+  variant?: "document" | "article" | "reel";
+  pageCount?: number;
 }
+
+export type NormalizedMediaKind = "video" | "short" | "image" | "carousel" | "text";
 
 export interface NormalizedPost {
   platform: Platform;
@@ -68,6 +72,10 @@ export interface NormalizedPost {
   kind: "post" | "repost" | "reply" | "quote" | "reel";
   text: string;
   media?: NormalizedMedia | null;
+  title?: string | null;
+  thumbnailUrl?: string | null;
+  durationSeconds?: number | null;
+  mediaKind?: NormalizedMediaKind | null;
   postedAt: string;
   views?: number | null;
   likes?: number | null;
@@ -97,10 +105,21 @@ export interface AdapterContext {
   asOf?: Date;
 }
 
+export interface BuildInputOptions {
+  includeReposts?: boolean;
+  includeReplies?: boolean;
+}
+
 export interface PlatformAdapter {
   readonly platform: Platform;
   readonly metadata: PlatformInfo;
   readonly actors: { primary: ActorSpec; fallback: ActorSpec };
-  buildInput(targets: string[], maxItems: number, since?: Date, actor?: string): Record<string, unknown>;
+  buildInput(
+    targets: string[],
+    maxItems: number,
+    since?: Date,
+    actor?: string,
+    options?: BuildInputOptions,
+  ): Record<string, unknown>;
   normalizeDatasetItem(raw: Record<string, unknown>, context: AdapterContext): NormalizedDatasetItem | null;
 }

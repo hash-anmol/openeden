@@ -39,6 +39,12 @@ const Body = z
     includeReposts: z.boolean().optional(),
     outlierRules: OutlierRulesPatch.optional(),
     creatorTypes: z.array(z.string()).optional(),
+    demoMode: z.boolean().optional(),
+    scrapeCaps: z.unknown().optional(),
+    dailyBudgetCapUsd: z.number().finite().nullable().optional(),
+    scrapingPaused: z.boolean().optional(),
+    scrapingPauseReason: z.string().max(200).nullable().optional(),
+    cacheDedupTtlHours: z.number().int().min(0).max(720).optional(),
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, {
@@ -84,6 +90,12 @@ export async function PATCH(request: Request) {
         includeReposts: parsed.data.includeReposts,
         outlierRules: parsed.data.outlierRules,
         creatorTypes: parsed.data.creatorTypes,
+        demoMode: parsed.data.demoMode,
+        scrapeCaps: parsed.data.scrapeCaps,
+        dailyBudgetCapUsd: parsed.data.dailyBudgetCapUsd,
+        scrapingPaused: parsed.data.scrapingPaused,
+        scrapingPauseReason: parsed.data.scrapingPauseReason,
+        cacheDedupTtlHours: parsed.data.cacheDedupTtlHours,
       },
     });
     return NextResponse.json(result);

@@ -121,6 +121,12 @@ const STROKE_PATHS: Record<string, ReactNode> = {
       <circle cx="15" cy="18" r="2" />
     </>
   ),
+  tag: (
+    <>
+      <path d="M20.6 13.4L11.4 4.2A2 2 0 0 0 10 3.6H4.8a1.2 1.2 0 0 0-1.2 1.2V10a2 2 0 0 0 .6 1.4l9.2 9.2a2 2 0 0 0 2.8 0l4.4-4.4a2 2 0 0 0 0-2.8z" />
+      <circle cx="7.5" cy="7.5" r="1.2" />
+    </>
+  ),
   spinner: <path d="M21 12a9 9 0 1 1-6.2-8.56" />,
   eye: (
     <>
@@ -208,6 +214,8 @@ const BRAND_PATHS: Record<string, ReactNode> = {
   ),
   instagram: (
     <path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm5 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm5.2-3.2a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" />
+  ),  substack: (
+    <path d="M4 3h16v3H4zM4 8h16v3H4zM4 13h16v7l-8-4-8 4z" />
   ),
 };
 

@@ -1,17 +1,21 @@
 import { pool } from "@/lib/db";
 import { env, isDemoMode } from "@/lib/env";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
-import { PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
+import { isSupportedPlatformActor, PLATFORM_ORDER, PLATFORMS, type Platform } from "@/lib/adapters/registry";
 import { getApifyClient } from "@/lib/apify/client";
 import {
   buildRunPlan,
   mergeActorOverrides,
   normalizeActorOverrides,
+  normalizeScrapeCaps,
   type PlanConfigInput,
   type RunPlan,
+  type ScrapeCaps,
 } from "@/lib/scraping/run-plan";
+import type { ScrapeKind } from "@/lib/scraping/types";
 import {
   DEFAULT_BUDGET_CAP_USD,
+  DEFAULT_CACHE_DEDUP_TTL_HOURS,
   MAX_BUDGET_CAP_USD,
   MIN_BUDGET_CAP_USD,
 } from "@/lib/scraping/constants";
@@ -34,6 +38,12 @@ export interface WorkspaceSettingsRecord {
   demoMode: boolean;
   contributorOptIn: boolean;
   actorChoices: Record<string, { actor?: string; enabled?: boolean }>;
+  scrapeCaps: ScrapeCaps;
+  dailyBudgetCapUsd: number | null;
+  scrapingPaused: boolean;
+  scrapingPausedAt: string | null;
+  scrapingPauseReason: string | null;
+  cacheDedupTtlHours: number;
 }
 
 export function validateApifyTokenFormat(token: string): string | null {
@@ -44,7 +54,14 @@ export function validateApifyTokenFormat(token: string): string | null {
   return null;
 }
 
+function parseOptionalNumeric(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function mapSettingsRow(row: Record<string, unknown>): WorkspaceSettingsRecord {
+  const rawTtl = Number(row.cache_dedup_ttl_hours);
   return {
     workspaceId: String(row.workspace_id),
     timezone: String(row.timezone ?? "UTC"),
@@ -56,6 +73,16 @@ export function mapSettingsRow(row: Record<string, unknown>): WorkspaceSettingsR
     demoMode: Boolean(row.demo_mode),
     contributorOptIn: Boolean(row.contributor_opt_in),
     actorChoices: normalizeActorOverrides(row.actor_choices),
+    scrapeCaps: normalizeScrapeCaps(row.scrape_caps),
+    dailyBudgetCapUsd: parseOptionalNumeric(row.daily_budget_cap_usd),
+    scrapingPaused: Boolean(row.scraping_paused),
+    scrapingPausedAt: row.scraping_paused_at
+      ? new Date(String(row.scraping_paused_at)).toISOString()
+      : null,
+    scrapingPauseReason: row.scraping_pause_reason ? String(row.scraping_pause_reason) : null,
+    cacheDedupTtlHours: Number.isFinite(rawTtl)
+      ? Math.max(0, Math.min(720, Math.floor(rawTtl)))
+      : DEFAULT_CACHE_DEDUP_TTL_HOURS,
   };
 }
 
@@ -78,7 +105,10 @@ export async function ensureConnection(workspaceId: string): Promise<{
   if (!settings) throw new NotFoundError("Workspace settings not found");
 
   let res = await pool.query(
-    "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+    `select * from provider_connections
+      where workspace_id = $1 and provider = 'apify'
+      order by priority asc, created_at asc, id asc
+      limit 1`,
     [workspaceId],
   );
   if (!res.rows[0]) {
@@ -87,7 +117,7 @@ export async function ensureConnection(workspaceId: string): Promise<{
       `insert into provider_connections
          (id, workspace_id, provider, label, status, last4, key_version, budget_cap_usd, actor_config, tested_at, created_at, updated_at)
        values ($1, $2, 'apify', 'Apify', $3, null, 1, $4, $5::jsonb, null, now(), now())
-       on conflict (workspace_id, provider) do nothing`,
+       on conflict (id) do nothing`,
       [
         `conn-${workspaceId}-apify`,
         workspaceId,
@@ -97,7 +127,10 @@ export async function ensureConnection(workspaceId: string): Promise<{
       ],
     );
     res = await pool.query(
-      "select * from provider_connections where workspace_id = $1 and provider = 'apify' limit 1",
+      `select * from provider_connections
+        where workspace_id = $1 and provider = 'apify'
+        order by priority asc, created_at asc, id asc
+        limit 1`,
       [workspaceId],
     );
   }
@@ -136,8 +169,9 @@ export async function getResolvedActorConfig(
 export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigInput[]> {
   const res = await pool.query(
     `select tc.id as config_id, tc.account_id, tc.platform, tc.target_handle, tc.max_items, tc.enabled,
+            tc.last_run_at, tc.next_run_at,
             a.creator_id, a.handle as account_handle, a.followers, a.median_views,
-            a.enabled as account_enabled,
+            a.enabled as account_enabled, a.include_reposts, a.profile_url,
             c.name as creator_name, c.bio, c.avatar_url
        from tracking_configs tc
        left join creator_platform_accounts a on a.id = tc.account_id
@@ -165,11 +199,24 @@ export async function loadPlanConfigs(workspaceId: string): Promise<PlanConfigIn
       medianViews: row.median_views === null || row.median_views === undefined ? null : Number(row.median_views),
       maxItems: Number(row.max_items ?? 200),
       enabled: Boolean(row.enabled) && accountEnabled && Boolean(row.account_id),
+      includeReposts: Boolean(row.include_reposts),
+      profileUrl: row.profile_url ? String(row.profile_url) : null,
+      lastRunAt: row.last_run_at ? new Date(String(row.last_run_at)) : null,
+      nextRunAt: row.next_run_at ? new Date(String(row.next_run_at)) : null,
     };
   });
 }
 
-export async function buildWorkspaceRunPlan(workspaceId: string): Promise<{
+export async function buildWorkspaceRunPlan(
+  workspaceId: string,
+  scope: {
+    targetConfigIds?: string[] | null;
+    dueOnly?: boolean | null;
+    platforms?: string[] | null;
+    scrapeKind?: ScrapeKind | null;
+    now?: Date;
+  } = {},
+): Promise<{
   plan: RunPlan;
   settings: WorkspaceSettingsRecord;
   connection: ConnectionRow;
@@ -182,6 +229,12 @@ export async function buildWorkspaceRunPlan(workspaceId: string): Promise<{
     configs,
     overrides,
     defaultMaxItems: settings.maxPostsPerRun,
+    targetConfigIds: scope.targetConfigIds ?? undefined,
+    dueOnly: scope.dueOnly ?? undefined,
+    platforms: scope.platforms ?? undefined,
+    scrapeKind: scope.scrapeKind ?? undefined,
+    now: scope.now,
+    caps: settings.scrapeCaps,
   });
   return { plan, settings, connection, overrides };
 }
@@ -260,6 +313,10 @@ export async function updateConnectionSettings(input: {
             tested_at = $5,
             budget_cap_usd = $6,
             label = $7,
+            enabled = true,
+            cooldown_until = null,
+            last_error = null,
+            last_error_at = null,
             updated_at = now()
       where id = $8 and workspace_id = $9`,
     [
@@ -320,9 +377,9 @@ export async function updateActorConfig(
     const meta = PLATFORMS[platform];
     const next = { ...merged[platform], ...entry };
     if (next.actor !== undefined) {
-      if (next.actor !== meta.actor && next.actor !== meta.fallback) {
+      if (!isSupportedPlatformActor(platform, next.actor)) {
         throw new ValidationError(
-          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback).`,
+          `Actor for ${meta.name} must be ${meta.actor} (primary) or ${meta.fallback} (fallback), or a supported value actor.`,
         );
       }
     }
@@ -445,13 +502,26 @@ export async function testApifyConnection(input: {
     const nextStatus = result.ok
       ? demoMode || connection.status === "demo"
         ? "demo"
-        : "connected"
+        : connection.status === "cooldown" ||
+            connection.status === "exhausted" ||
+            connection.status === "disabled" ||
+            connection.status === "active"
+          ? "active"
+          : "connected"
       : connection.status === "demo"
         ? "demo"
         : "invalid";
     await pool.query(
-      "update provider_connections set status = $1, tested_at = $2, updated_at = now() where id = $3",
-      [nextStatus, result.ok ? now.toISOString() : connection.testedAt, connection.id],
+      `update provider_connections
+          set status = $1,
+              tested_at = $2,
+              enabled = true,
+              cooldown_until = null,
+              last_error = case when $4 then null else last_error end,
+              last_error_at = case when $4 then null else last_error_at end,
+              updated_at = now()
+        where id = $3`,
+      [nextStatus, result.ok ? now.toISOString() : connection.testedAt, connection.id, result.ok],
     );
   }
 

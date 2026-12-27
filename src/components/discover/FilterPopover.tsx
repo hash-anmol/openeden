@@ -2,7 +2,11 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { ALL_PLATFORMS, type DiscoverCounts, type DiscoverParams, type DiscoverPlatform, type DiscoverSort } from "@/lib/discover/types";
-import { FORMAT_LABELS, PLATFORM_LABELS } from "@/lib/discover/filters";
+import {
+  FOLLOWERS_RANGES,
+  FORMAT_LABELS,
+  PLATFORM_LABELS,
+} from "@/lib/discover/filters";
 import { formatInt } from "@/lib/discover/format";
 
 const FILTER_SORT_LABELS: Record<DiscoverSort, string> = {
@@ -128,7 +132,7 @@ export function FilterPopover({
               >
                 <span className={`fp-platform-dot ${active ? "" : "off"}`} />
                 {PLATFORM_LABELS[platform]}
-                <span className="fp-opt-note">via Apify</span>
+                <span className="fp-opt-note">{platform === "substack" ? "via free RSS" : "via Apify"}</span>
               </button>
             );
           })}
@@ -136,7 +140,7 @@ export function FilterPopover({
 
         <div className="fp-group">
           <div className="fp-title">Format</div>
-          {(["all", "media", "video", "text"] as const).map((format) => (
+          {(["all", "media", "video", "reel", "text"] as const).map((format) => (
             <RadioOpt
               key={format}
               label={FORMAT_LABELS[format]}
@@ -163,24 +167,36 @@ export function FilterPopover({
       </div>
 
       <div className="fp-col">
-        <div className="fp-group">
-          <div className="fp-title">Followers</div>
-          {[
-            { value: null, label: "Any size" },
-            { value: 10_000, label: "Under 10K" },
-            { value: 100_000, label: "Under 100K" },
-            { value: 1_000_000, label: "Under 1M" },
-          ].map((option) => (
-            <RadioOpt
-              key={option.label}
-              label={option.label}
-              active={params.followersMax === option.value}
-              onClick={() => onPatch({ followersMax: option.value })}
-              id={`fp-followers-${option.value ?? "any"}`}
-            />
-          ))}
+        <div className="fp-group" id="fp-followers-group">
+          <div className="fp-title">Audience size (followers / subscribers)</div>
+          <RadioOpt
+            label="Any size"
+            active={params.followersMin === null && params.followersMax === null}
+            onClick={() => onPatch({ followersMin: null, followersMax: null })}
+            id="fp-followers-any"
+          />
+          {FOLLOWERS_RANGES.map((range) => {
+            const active =
+              params.followersMin === range.min && params.followersMax === range.max;
+            return (
+              <RadioOpt
+                key={range.id}
+                label={range.label}
+                active={active}
+                onClick={() =>
+                  onPatch(
+                    active
+                      ? { followersMin: null, followersMax: null }
+                      : { followersMin: range.min, followersMax: range.max },
+                  )
+                }
+                id={`fp-followers-${range.id}`}
+              />
+            );
+          })}
           <div className="fp-hint">
-            Max creator followers, to hide big accounts. Leave on Any for no bound.
+            Bounds match creator followers or YouTube subscribers. Click a selected range
+            again (or Clear) for any size.
           </div>
           <div className="fp-range">
             <input
@@ -216,6 +232,19 @@ export function FilterPopover({
                 }
               }}
             />
+            <button
+              type="button"
+              className="btn xs"
+              id="fp-followers-clear"
+              disabled={params.followersMin === null && params.followersMax === null}
+              onClick={() => {
+                setMinText("");
+                setMaxText("");
+                onPatch({ followersMin: null, followersMax: null });
+              }}
+            >
+              Clear
+            </button>
           </div>
         </div>
 

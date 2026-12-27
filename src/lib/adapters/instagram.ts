@@ -187,7 +187,11 @@ function normalizeItem(raw: Record<string, unknown>, context: AdapterContext): N
   }
   const media = buildPostMedia(
     mediaItems,
-    isCarousel ? { type: "carousel" } : isVideo ? { type: "video" } : undefined,
+    isCarousel
+      ? { type: "carousel" }
+      : isVideo
+        ? { type: "video", ...(isReel ? { variant: "reel" as const } : {}) }
+        : undefined,
   );
 
   const metrics = emptyMetrics();
@@ -356,9 +360,26 @@ export const instagramAdapter: PlatformAdapter = {
     },
   },
   buildInput(targets, maxItems, since, actor) {
+    const resolvedActor = typeof actor === "string" ? actor : undefined;
     const usernames = Array.from(new Set(targets.map(usernameFromTarget).filter(Boolean)));
     const perTarget = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : 1));
-    if (actor === ACTOR_FALLBACK) {
+    if (resolvedActor === "privatebyte/instagram-scraper") {
+      return {
+        operation: "profile_posts",
+        usernames,
+        enrichPosts: false,
+        maxItems: perTarget * Math.max(1, usernames.length),
+      };
+    }
+    if (resolvedActor === "apidojo/instagram-scraper") {
+      return {
+        startUrls: usernames.map((username) => `https://www.instagram.com/${username}/`),
+        resultsLimit: perTarget,
+        maxItems: perTarget * Math.max(1, usernames.length),
+        ...(since ? { until: since.toISOString() } : {}),
+      };
+    }
+    if (resolvedActor === ACTOR_FALLBACK) {
       return {
         username: usernames,
         resultsLimit: perTarget,

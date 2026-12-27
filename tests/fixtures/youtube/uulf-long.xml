@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>Demo Channel</title>
+  <entry>
+    <id>yt:video:longVid0001</id>
+    <yt:videoId>longVid0001</yt:videoId>
+    <yt:channelId>UCdemo0000000000000001</yt:channelId>
+    <title>Long-form strategy &amp; systems</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=longVid0001"/>
+    <published>2026-12-22T10:00:00+00:00</published>
+    <updated>2026-12-22T10:05:00+00:00</updated>
+    <media:group>
+      <media:title>Long-form strategy &amp; systems</media:title>
+      <media:description>Build a durable &lt;discovery&gt; pipeline.</media:description>
+      <media:thumbnail url="https://www.youtube.com/watch?v=longVid0001" width="480" height="360"/>
+      <media:community>
+        <media:starRating count="1200" average="4.9"/>
+        <media:statistics views="42000"/>
+      </media:community>
+    </media:group>
+  </entry>
+  <entry>
+    <id>yt:video:longVid0002</id>
+    <yt:videoId>longVid0002</yt:videoId>
+    <yt:channelId>UCdemo0000000000000001</yt:channelId>
+    <title>Second long upload</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=longVid0002"/>
+    <published>2026-12-20T08:30:00Z</published>
+    <updated>2026-12-20T08:35:00Z</updated>
+    <media:group>
+      <media:description>Second description</media:description>
+      <media:thumbnail url="https://i9.ytimg.com/vi/longVid0002/hqdefault.jpg"/>
+      <media:community>
+        <media:statistics views="100"/>
+      </media:community>
+    </media:group>
+  </entry>
+</feed>

@@ -117,6 +117,8 @@ describe("parseDiscoverParams", () => {
       layout: "list",
       limit: 72,
       post: "2127536574074159130",
+      tags: [],
+      tagMode: "any",
     });
   });
 
